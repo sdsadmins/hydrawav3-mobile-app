@@ -22,4 +22,6 @@ class ClientRepository {
 
   Future<Client> updateClient(String clientId, Map<String, dynamic> patch) =>
       _remote.updateClient(clientId, patch);
+
+  Future<void> deleteClient(String clientId) => _remote.deleteClient(clientId);
 }

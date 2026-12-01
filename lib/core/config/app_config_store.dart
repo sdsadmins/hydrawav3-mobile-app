@@ -26,6 +26,9 @@ class AppConfigStore {
   /// This build's version (`package_info_plus`), for the update gate.
   static String appVersion = '';
 
+  /// This build's build number (`package_info_plus`), shown on Legal/More.
+  static String appBuild = '';
+
   /// True for a test install (APK, TestFlight, a debug run): Node and the
   /// socket go to the test server (`nodetestBaseUrl`). Set in `main()` from
   /// [isTestInstall] before [load].

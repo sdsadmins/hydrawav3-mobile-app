@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:hydrawav3/features/clients/presentation/providers/client_providers.dart';
+import 'package:hydrawav3/features/devices/domain/device_model.dart';
+import 'package:hydrawav3/features/devices/presentation/providers/wifi_devices_provider.dart';
 import 'package:hydrawav3/features/history/domain/session_history_model.dart';
 import 'package:hydrawav3/features/history/presentation/screens/session_detail_screen.dart';
 import 'package:hydrawav3/features/session_coach/domain/session_coach_models.dart';
@@ -66,7 +68,11 @@ void main() {
     );
 
     await tester.pumpWidget(ProviderScope(
-      overrides: [clientListProvider.overrideWith((ref) async => [])],
+      overrides: [
+        clientListProvider.overrideWith((ref) async => []),
+        wifiDevicesByOrgProvider.overrideWith((ref) async =>
+            const [DeviceInfo(name: 'Bench unit', macAddress: 'aa:bb:cc')]),
+      ],
       child: MaterialApp(
         home: SessionDetailScreen(sessionId: 'session-1', item: session),
       ),
@@ -80,14 +86,17 @@ void main() {
       'Support recovery',
       'Set 1 · Calf',
       'Set 2 · Above knee',
-      'protocol-1',
-      'AA:BB:CC',
+      // the unit's registered name; an unregistered one reads generically
+      'Bench unit',
+      'Hydrawav3 unit',
       '5s',
-      'plus-template-2',
-      'DD:EE:FF',
       '20s',
     ]) {
       expect(find.text(detail), findsOneWidget);
+    }
+    // raw ids and addresses are not shown
+    for (final raw in ['protocol-1', 'plus-template-2', 'AA:BB:CC', 'DD:EE:FF']) {
+      expect(find.text(raw), findsNothing);
     }
     expect(find.text('Recovery'), findsNWidgets(2));
     expect(find.text('Sweep'), findsNothing);

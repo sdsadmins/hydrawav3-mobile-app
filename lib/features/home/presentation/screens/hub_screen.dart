@@ -145,67 +145,77 @@ class _HubScreenState extends ConsumerState<HubScreen> {
     final p = RefPalette.of(context);
     final editing = ref.watch(hubEditModeProvider);
 
-    return Scaffold(
-      backgroundColor: p.bg,
-      body: Stack(
-        key: _stackKey,
-        children: [
-          // Drifting copper glow behind everything (light theme).
-          const Positioned.fill(child: HubAmbientGlow()),
-          RefreshIndicator(
-            onRefresh: _refresh,
-            color: p.copper,
-            backgroundColor: p.card,
-            child: CustomScrollView(
-              controller: _scroll,
-              physics: const AlwaysScrollableScrollPhysics(),
-              slivers: [
-                SliverToBoxAdapter(
-                  child: SafeArea(
-                    bottom: false,
-                    child: Padding(
-                      // 18px gutters on a phone; on a tablet the content sits
-                      // in the centred 786px "wide" column (97-tablet.js).
-                      // 108px at the bottom clears the nav.
-                      padding: EdgeInsets.fromLTRB(
-                        HwTablet.sidePadding(context),
-                        0,
-                        HwTablet.sidePadding(context),
-                        108,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _Wordmark(offset: _scrollOffset),
-                          // The greeting assembles once per visit: avatar
-                          // pops, the text slides in, the buttons pop.
-                          const HubReveal(
-                            lift: false,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [_GreetingBar(), _ContextChips()],
+    // Android Back while customizing leaves customize mode instead of
+    // closing the app (the Hub is a root tab).
+    return PopScope(
+      canPop: !editing,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && ref.read(hubEditModeProvider)) {
+          ref.read(hubEditModeProvider.notifier).state = false;
+        }
+      },
+      child: Scaffold(
+        backgroundColor: p.bg,
+        body: Stack(
+          key: _stackKey,
+          children: [
+            // Drifting copper glow behind everything (light theme).
+            const Positioned.fill(child: HubAmbientGlow()),
+            RefreshIndicator(
+              onRefresh: _refresh,
+              color: p.copper,
+              backgroundColor: p.card,
+              child: CustomScrollView(
+                controller: _scroll,
+                physics: const AlwaysScrollableScrollPhysics(),
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: SafeArea(
+                      bottom: false,
+                      child: Padding(
+                        // 18px gutters on a phone; on a tablet the content sits
+                        // in the centred 786px "wide" column (97-tablet.js).
+                        // 108px at the bottom clears the nav.
+                        padding: EdgeInsets.fromLTRB(
+                          HwTablet.sidePadding(context),
+                          0,
+                          HwTablet.sidePadding(context),
+                          108,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _Wordmark(offset: _scrollOffset),
+                            // The greeting assembles once per visit: avatar
+                            // pops, the text slides in, the buttons pop.
+                            const HubReveal(
+                              lift: false,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [_GreetingBar(), _ContextChips()],
+                              ),
                             ),
-                          ),
-                          if (editing)
-                            const _HubEditList()
-                          else
-                            _HubBody(sectionKeys: _sectionKeys),
-                        ],
+                            if (editing)
+                              const _HubEditList()
+                            else
+                              _HubBody(sectionKeys: _sectionKeys),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          _StickyBar(
-            offset: _scrollOffset,
-            current: _current,
-            editing: editing,
-            onTop: _toTop,
-            onJump: _jumpTo,
-          ),
-        ],
+            _StickyBar(
+              offset: _scrollOffset,
+              current: _current,
+              editing: editing,
+              onTop: _toTop,
+              onJump: _jumpTo,
+            ),
+          ],
+        ),
       ),
     );
   }

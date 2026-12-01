@@ -52,7 +52,8 @@ class ClientDetailScreen extends ConsumerWidget {
               at.month == now.month &&
               at.day == now.day;
         });
-    final side = HwTablet.sidePadding(context, column: HwTablet.wide, phone: 18);
+    final side =
+        HwTablet.sidePadding(context, column: HwTablet.wide, phone: 18);
 
     return Scaffold(
       backgroundColor: p.bg,
@@ -79,7 +80,10 @@ class ClientDetailScreen extends ConsumerWidget {
                 onBack: () => _back(context),
                 onEdit: client == null
                     ? null
-                    : () => showEditClientSheet(context, ref, client),
+                    : () => showEditClientSheet(context, ref, client,
+                            onDeleted: () {
+                          if (context.mounted) _back(context);
+                        }),
               ),
               const SizedBox(height: 14),
 
@@ -106,8 +110,7 @@ class ClientDetailScreen extends ConsumerWidget {
                       label: 'Recovery',
                       icon: Icons.waves_rounded,
                       performance: false,
-                      onTap: () =>
-                          _startFlow(context, ref, client, 'recovery'),
+                      onTap: () => _startFlow(context, ref, client, 'recovery'),
                     ),
                   ),
                 ],
@@ -250,7 +253,8 @@ class _StatTiles extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(child: _Tile(value: '${sessions.length}', label: 'Sessions')),
+          Expanded(
+              child: _Tile(value: '${sessions.length}', label: 'Sessions')),
           const SizedBox(width: HwSpace.s3),
           Expanded(
             child: _Tile(
@@ -265,7 +269,8 @@ class _StatTiles extends StatelessWidget {
           const SizedBox(width: HwSpace.s3),
           Expanded(
             child: _Tile(
-              value: '${sessions.where((s) => s.discomfortAreas.isNotEmpty).length}',
+              value:
+                  '${sessions.where((s) => s.discomfortAreas.isNotEmpty).length}',
               label: 'Assessed',
               tone: _Tone.copper,
             ),

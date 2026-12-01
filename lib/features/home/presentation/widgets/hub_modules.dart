@@ -2402,16 +2402,24 @@ class HubGamePrep extends ConsumerWidget {
     final data =
         ref.watch(gamePrepProvider(team)).valueOrNull ?? const GamePrepData();
     final gameDay = ref.watch(gameDayActiveProvider);
+    // Game Prep counts athletes only (`memberType` Player). Clients on file
+    // that aren't athletes get their own message instead of "no players".
+    final onFile = ref.watch(clientListProvider).valueOrNull?.length ?? 0;
+    final noAthletesTitle =
+        onFile == 0 ? 'No players on the roster yet' : 'No athletes on the roster yet';
+    final noAthletesSub = onFile == 0
+        ? 'Add your team in Users'
+        : '${_plural(onFile, 'client')} on file, none added as athletes';
 
     if (size == HubSize.small) {
       return _SmallRow(
         label: 'Game Prep',
         icon: HwIcons.target,
         title: data.total == 0
-            ? 'No players on the roster yet'
+            ? noAthletesTitle
             : '${data.prepped.length} of ${data.total} prepped today',
         sub: data.total == 0
-            ? 'Add your team in Users'
+            ? noAthletesSub
             : _prepMomentum(data.prepped.length, data.total),
         actions: [
           _PillAction(
@@ -2431,8 +2439,12 @@ class HubGamePrep extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'No players on the roster yet. Add your team in Users to track '
-              "who's prepped before game time.",
+              onFile == 0
+                  ? 'No players on the roster yet. Add your team in Users to '
+                      "track who's prepped before game time."
+                  : '${_plural(onFile, 'client')} on file, but none are added '
+                      'as athletes yet. Add athletes (sport and position) in '
+                      "Users to track who's prepped before game time.",
               style: TextStyle(fontSize: HwType.sm, height: 1.5, color: p.ink3),
             ),
             const SizedBox(height: 10),

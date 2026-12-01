@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logger/logger.dart';
 
@@ -23,14 +24,20 @@ final djangoDioProvider = Provider<Dio>((ref) {
   ));
 
   dio.interceptors.add(ref.read(authInterceptorProvider));
-  dio.interceptors.add(LogInterceptor(
-    requestBody: false,
-    responseBody: false,
-    logPrint: (obj) => ref.read(loggerProvider).d(obj),
-  ));
+  if (kDebugMode) dio.interceptors.add(_requestLog(ref));
 
   return dio;
 });
+
+/// Request log for debug builds only. Headers are never printed — they carry
+/// the `Authorization: Bearer …` token.
+LogInterceptor _requestLog(Ref ref) => LogInterceptor(
+      requestHeader: false,
+      requestBody: false,
+      responseHeader: false,
+      responseBody: false,
+      logPrint: (obj) => ref.read(loggerProvider).d(obj),
+    );
 
 /// Dio instance for Node.js backend (clients, protocols, payments, intake)
 final nodeDioProvider = Provider<Dio>((ref) {
@@ -45,11 +52,7 @@ final nodeDioProvider = Provider<Dio>((ref) {
   ));
 
   dio.interceptors.add(ref.read(authInterceptorProvider));
-  dio.interceptors.add(LogInterceptor(
-    requestBody: false,
-    responseBody: false,
-    logPrint: (obj) => ref.read(loggerProvider).d(obj),
-  ));
+  if (kDebugMode) dio.interceptors.add(_requestLog(ref));
 
   return dio;
 });

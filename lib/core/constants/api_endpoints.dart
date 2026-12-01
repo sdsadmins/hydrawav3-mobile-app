@@ -4,7 +4,9 @@ class ApiEndpoints {
   ApiEndpoints._();
 
 //   Auth
-  static const String profileMe = "user/profile/me";
+  /// Java `PUT /api/v1/profile/me` (the web's updateSelfProfile). The Node
+  /// read path below is `user/profile/me`; the Java server has no such route.
+  static const String profileMe = '/profile/me';
   // Profile served by the Node backend. No leading slash so it appends to the
   // Node base URL path (which ends in `.../hydrawav/v1/`) → `.../user/profile/me`;
   // a leading slash would drop the base path and hit the host root instead.

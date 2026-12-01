@@ -8,6 +8,7 @@ import '../../../core/constants/api_endpoints.dart';
 import '../../../core/error/exceptions.dart';
 import '../../../core/network/dio_client.dart';
 import '../../../core/network/mqtt_publish_client.dart';
+import '../../../core/utils/dev_log.dart';
 import '../domain/device_model.dart';
 
 final deviceRemoteSourceProvider = Provider<DeviceRemoteSource>((ref) {
@@ -96,7 +97,7 @@ class DeviceRemoteSource {
     };
 
     try {
-      print('REGISTER DEVICE REQUEST STARTING: payload=$payload');
+      devPrint('REGISTER DEVICE REQUEST STARTING: payload=$payload');
       final response = await _dio
           .post(
             ApiEndpoints.sensors,
@@ -107,10 +108,10 @@ class DeviceRemoteSource {
             onTimeout: () => throw TimeoutException(
                 'Device registration timed out after 30 seconds'),
           );
-      print(
+      devPrint(
           'REGISTER DEVICE SUCCESS: status=${response.statusCode} response=${response.data}');
     } on TimeoutException catch (e) {
-      print('REGISTER DEVICE TIMEOUT: $e');
+      devPrint('REGISTER DEVICE TIMEOUT: $e');
       throw ServerException(
         'Device registration timed out. Please try again.',
         statusCode: 408,
@@ -118,7 +119,7 @@ class DeviceRemoteSource {
     } on DioException catch (e) {
       final status = e.response?.statusCode;
       final responseData = e.response?.data;
-      print(
+      devPrint(
           'REGISTER DEVICE FAILED: status=$status payload=$payload response=$responseData error=${e.message}');
       final message = _extractErrorMessage(e, 'Failed to register device');
       throw ServerException(

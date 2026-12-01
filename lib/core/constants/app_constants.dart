@@ -1,3 +1,5 @@
+import '../config/app_config_store.dart';
+
 class AppConstants {
   AppConstants._();
 
@@ -44,8 +46,15 @@ class AppConstants {
   static const String termsUrl = 'https://www.hydrawav3.com/terms';
 
   // Version and Release Notes
-  static const String appVersion = '1.0.11';
-  static const String buildNumber = '18';
+  /// The installed build's version and build number (read from the package in
+  /// `main()`), so Legal/More always match what is installed. The literals are
+  /// only a fallback for tests, where no package info is loaded.
+  static String get appVersion => AppConfigStore.appVersion.isNotEmpty
+      ? AppConfigStore.appVersion
+      : '1.0.11';
+  static String get buildNumber => AppConfigStore.appBuild.isNotEmpty
+      ? AppConfigStore.appBuild
+      : '18';
   static const String releaseNotes = '''
 Version 1.0.4
 - Fixed an issue on iOS where switching exercises in Protocol Plus could incorrectly show a connected device as out of range

@@ -12,6 +12,7 @@ import '../../../../core/constants/theme_constants.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/hw_tokens.dart';
 import '../../../../core/theme/widgets/hw_tablet.dart';
+import '../../../../core/utils/dev_log.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../ble/data/ble_command_service.dart';
 import '../../../ble/data/ble_repository.dart';
@@ -244,7 +245,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
       }
 
       final normalizedMac = _normalizeMac(_serialCtrl.text);
-      print(
+      devPrint(
           'REGISTER DEVICE FINAL MAC => $normalizedMac (selected=$selectedMac)');
       if (!_isValidMac(normalizedMac)) {
         if (context.mounted) {
@@ -653,10 +654,11 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
           target = await _pickHydraPeripheral(hydraDevices);
         }
         if (target != null) {
-          final didConnect = await ref.read(bleRepositoryProvider).connectDevice(
-                target,
-                cachePairedDevice: false,
-              );
+          final didConnect =
+              await ref.read(bleRepositoryProvider).connectDevice(
+                    target,
+                    cachePairedDevice: false,
+                  );
           if (didConnect) {
             connected = true;
             connectedCandidate = _normalizeMac(target.remoteId.str);
@@ -735,7 +737,8 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
 
   /// Let the practitioner pick the physical device when several Hydra units are
   /// advertising nearby (iOS connect fallback).
-  Future<BluetoothDevice?> _pickHydraPeripheral(List<ScanResult> results) async {
+  Future<BluetoothDevice?> _pickHydraPeripheral(
+      List<ScanResult> results) async {
     if (!mounted) return null;
     final sorted = [...results]..sort((a, b) => b.rssi.compareTo(a.rssi));
     return showDialog<BluetoothDevice>(
@@ -1160,8 +1163,8 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                     padding: const EdgeInsets.symmetric(
                         horizontal: 12, vertical: 12),
                     decoration: BoxDecoration(
-                      color: ThemeConstants.surfaceVariant
-                          .withValues(alpha: 0.42),
+                      color:
+                          ThemeConstants.surfaceVariant.withValues(alpha: 0.42),
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: ThemeConstants.border),
                     ),
@@ -1176,11 +1179,11 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                   ),
                   const SizedBox(height: 14),
                   Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 6),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     decoration: BoxDecoration(
-                      color: ThemeConstants.surfaceVariant
-                          .withValues(alpha: 0.42),
+                      color:
+                          ThemeConstants.surfaceVariant.withValues(alpha: 0.42),
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: ThemeConstants.border),
                     ),
@@ -1236,8 +1239,8 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                                 if (mounted) {
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
-                                        content:
-                                            Text('Locate failed: ${e.toString()}')),
+                                        content: Text(
+                                            'Locate failed: ${e.toString()}')),
                                   );
                                 }
                               }
@@ -1633,7 +1636,8 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                           color: ThemeConstants.success.withValues(alpha: 0.12),
                           borderRadius: BorderRadius.circular(10),
                           border: Border.all(
-                            color: ThemeConstants.success.withValues(alpha: 0.3),
+                            color:
+                                ThemeConstants.success.withValues(alpha: 0.3),
                           ),
                         ),
                         child: Row(
@@ -1846,42 +1850,42 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                      Row(
-                        children: [
-                          Container(
-                            width: 40,
-                            height: 40,
-                            decoration: BoxDecoration(
-                              color: headerColor.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(12),
+                        Row(
+                          children: [
+                            Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                color: headerColor.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Icon(headerIcon,
+                                  color: headerColor, size: 20),
                             ),
-                            child:
-                                Icon(headerIcon, color: headerColor, size: 20),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              title,
-                              style: TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.w800,
-                                color: ThemeConstants.textPrimary,
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                title,
+                                style: TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w800,
+                                  color: ThemeConstants.textPrimary,
+                                ),
                               ),
                             ),
-                          ),
-                          if (step != 'searching' && step != 'success')
-                            IconButton(
-                              onPressed: () =>
-                                  Navigator.of(dialogContext).pop(),
-                              icon: Icon(Icons.close,
-                                  color: ThemeConstants.textSecondary),
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 18),
-                      body,
+                            if (step != 'searching' && step != 'success')
+                              IconButton(
+                                onPressed: () =>
+                                    Navigator.of(dialogContext).pop(),
+                                icon: Icon(Icons.close,
+                                    color: ThemeConstants.textSecondary),
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 18),
+                        body,
                       ],
                     ),
                   ),
@@ -2046,8 +2050,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                         'Pairing with the device over Bluetooth…',
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                            fontSize: 13,
-                            color: ThemeConstants.textSecondary),
+                            fontSize: 13, color: ThemeConstants.textSecondary),
                       ),
                     ],
                   );
@@ -2184,8 +2187,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                         'The device name has been updated successfully.',
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                            fontSize: 13,
-                            color: ThemeConstants.textSecondary),
+                            fontSize: 13, color: ThemeConstants.textSecondary),
                       ),
                     ],
                   );
@@ -2378,432 +2380,443 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                 // as devices are discovered. We intentionally do NOT watch the
                 // platform scan flag here: it toggles every scan→pause→rescan
                 // cycle and only caused the discovery UI to flicker.
-                _discoveredDevices = ref.watch(bleScanResultsProvider).maybeWhen(
-                      data: (list) => list,
-                      orElse: () => _discoveredDevices,
-                    );
+                _discoveredDevices =
+                    ref.watch(bleScanResultsProvider).maybeWhen(
+                          data: (list) => list,
+                          orElse: () => _discoveredDevices,
+                        );
                 return Padding(
                   padding: EdgeInsets.only(
                       bottom: MediaQuery.of(context).viewInsets.bottom),
                   child: SingleChildScrollView(
-                child: Container(
-                  padding: const EdgeInsets.all(24),
-                  decoration: BoxDecoration(
-                    color: ThemeConstants.surface,
-                    border: Border.all(
-                      color: ThemeConstants.border.withValues(alpha: 0.85),
-                    ),
-                    borderRadius:
-                        const BorderRadius.vertical(top: Radius.circular(20)),
-                  ),
-                  child: Form(
-                    key: _formKey,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        // Header with title and close button
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Expanded(
-                              child: Text('Register New Hardware',
-                                  style: TextStyle(
-                                      fontSize: 20,
-                                      fontWeight: FontWeight.w700,
-                                      color: ThemeConstants.textPrimary),
-                                  textAlign: TextAlign.center),
-                            ),
-                            IconButton(
-                              icon: Icon(Icons.close,
-                                  color: ThemeConstants.textSecondary),
-                              onPressed: () async {
-                                await _closeCreateSheet();
-                                Navigator.of(context).pop();
-                              },
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(),
-                            ),
-                          ],
+                    child: Container(
+                      padding: const EdgeInsets.all(24),
+                      decoration: BoxDecoration(
+                        color: ThemeConstants.surface,
+                        border: Border.all(
+                          color: ThemeConstants.border.withValues(alpha: 0.85),
                         ),
-                        const SizedBox(height: 24),
-                        // Tab buttons
-                        Row(
+                        borderRadius: const BorderRadius.vertical(
+                            top: Radius.circular(20)),
+                      ),
+                      child: Form(
+                        key: _formKey,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Expanded(
-                              child: GestureDetector(
-                                onTap: () {
-                                  setModalState(() {
-                                    _isAutoScan = true;
-                                    _clearScanSelection();
-                                  });
-                                  ref.read(startScanProvider)();
-                                },
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      vertical: 12, horizontal: 16),
-                                  decoration: BoxDecoration(
-                                    color: _isAutoScan
-                                        ? ThemeConstants.segmentActiveBg
-                                        : ThemeConstants.segmentInactiveBg,
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(
-                                      color: _isAutoScan
-                                          ? ThemeConstants.segmentActiveBg
-                                          : ThemeConstants.border,
-                                    ),
-                                  ),
-                                  child: Text('AUTO SCAN (BLE)',
-                                      style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
-                                          color: _isAutoScan
-                                              ? ThemeConstants.onNav
-                                              : ThemeConstants.textSecondary),
-                                      textAlign: TextAlign.center),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: GestureDetector(
-                                onTap: () => setModalState(() {
-                                  _isAutoScan = false;
-                                  _clearScanSelection();
-                                }),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      vertical: 12, horizontal: 16),
-                                  decoration: BoxDecoration(
-                                    color: !_isAutoScan
-                                        ? ThemeConstants.segmentActiveBg
-                                        : ThemeConstants.segmentInactiveBg,
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(
-                                      color: !_isAutoScan
-                                          ? ThemeConstants.segmentActiveBg
-                                          : ThemeConstants.border,
-                                    ),
-                                  ),
-                                  child: Text('MANUAL ENTRY',
-                                      style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
-                                          color: !_isAutoScan
-                                              ? ThemeConstants.onNav
-                                              : ThemeConstants.textSecondary),
-                                      textAlign: TextAlign.center),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 24),
-                        // Content based on selected tab
-                        if (_isAutoScan) ...[
-                          // Device filter toggle
-                          Container(
-                            height: 34,
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            decoration: BoxDecoration(
-                              color: ThemeConstants.surface,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: ThemeConstants.border),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.center,
+                            // Header with title and close button
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Icon(
-                                  Icons.verified_rounded,
-                                  size: 14,
-                                  color: _isHydrawav3Only
-                                      ? ThemeConstants.accent
-                                      : ThemeConstants.textTertiary,
+                                Expanded(
+                                  child: Text('Register New Hardware',
+                                      style: TextStyle(
+                                          fontSize: 20,
+                                          fontWeight: FontWeight.w700,
+                                          color: ThemeConstants.textPrimary),
+                                      textAlign: TextAlign.center),
                                 ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  'Hydrawav3',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    color: _isHydrawav3Only
-                                        ? ThemeConstants.accent
-                                        : ThemeConstants.textSecondary,
+                                IconButton(
+                                  icon: Icon(Icons.close,
+                                      color: ThemeConstants.textSecondary),
+                                  onPressed: () async {
+                                    await _closeCreateSheet();
+                                    Navigator.of(context).pop();
+                                  },
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 24),
+                            // Tab buttons
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: GestureDetector(
+                                    onTap: () {
+                                      setModalState(() {
+                                        _isAutoScan = true;
+                                        _clearScanSelection();
+                                      });
+                                      ref.read(startScanProvider)();
+                                    },
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          vertical: 12, horizontal: 16),
+                                      decoration: BoxDecoration(
+                                        color: _isAutoScan
+                                            ? ThemeConstants.segmentActiveBg
+                                            : ThemeConstants.segmentInactiveBg,
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: _isAutoScan
+                                              ? ThemeConstants.segmentActiveBg
+                                              : ThemeConstants.border,
+                                        ),
+                                      ),
+                                      child: Text('AUTO SCAN (BLE)',
+                                          style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w600,
+                                              color: _isAutoScan
+                                                  ? ThemeConstants.onNav
+                                                  : ThemeConstants
+                                                      .textSecondary),
+                                          textAlign: TextAlign.center),
+                                    ),
                                   ),
                                 ),
-                                const SizedBox(width: 6),
-                                SizedBox(
-                                  width: 34,
-                                  height: 22,
-                                  child: FittedBox(
-                                    fit: BoxFit.contain,
-                                    alignment: Alignment.centerRight,
-                                    child: Switch.adaptive(
-                                      value: _isHydrawav3Only,
-                                      activeColor: ThemeConstants.accent,
-                                      materialTapTargetSize:
-                                          MaterialTapTargetSize.shrinkWrap,
-                                      onChanged: (value) => setModalState(
-                                        () => _isHydrawav3Only = value,
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: GestureDetector(
+                                    onTap: () => setModalState(() {
+                                      _isAutoScan = false;
+                                      _clearScanSelection();
+                                    }),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          vertical: 12, horizontal: 16),
+                                      decoration: BoxDecoration(
+                                        color: !_isAutoScan
+                                            ? ThemeConstants.segmentActiveBg
+                                            : ThemeConstants.segmentInactiveBg,
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: !_isAutoScan
+                                              ? ThemeConstants.segmentActiveBg
+                                              : ThemeConstants.border,
+                                        ),
                                       ),
+                                      child: Text('MANUAL ENTRY',
+                                          style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w600,
+                                              color: !_isAutoScan
+                                                  ? ThemeConstants.onNav
+                                                  : ThemeConstants
+                                                      .textSecondary),
+                                          textAlign: TextAlign.center),
                                     ),
                                   ),
                                 ),
                               ],
                             ),
-                          ),
-                          const SizedBox(height: 40),
-                          // BLE Discovery - live results from the shared scanner
-                          if (_isDeviceConnected &&
-                              _connectedDeviceMac != null)
-                            _buildSelectedPairingCard(context)
-                          else if (_getFilteredDevices().isNotEmpty)
-                            SizedBox(
-                              height: 240,
-                              child: SingleChildScrollView(
-                                child: Column(
-                                  children: _getFilteredDevices()
-                                      .map((device) =>
-                                          _buildDeviceItem(context, device))
-                                      .toList(),
+                            const SizedBox(height: 24),
+                            // Content based on selected tab
+                            if (_isAutoScan) ...[
+                              // Device filter toggle
+                              Container(
+                                height: 34,
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 10),
+                                decoration: BoxDecoration(
+                                  color: ThemeConstants.surface,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border:
+                                      Border.all(color: ThemeConstants.border),
                                 ),
-                              ),
-                            )
-                          else
-                            // Discovery runs continuously (scan → brief pause →
-                            // rescan), so the platform scan flag toggles every
-                            // cycle. Bind the empty state to a single steady
-                            // "searching" view instead of that flag so it no
-                            // longer flickers between a spinner and a "no
-                            // devices" message while we keep looking.
-                            SizedBox(
-                              height: 200,
-                              child: Center(
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.center,
                                   children: [
-                                    Text(
-                                      'Searching for Hydrawav3 Devices',
-                                      style: TextStyle(
-                                        color: ThemeConstants.textSecondary,
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                      textAlign: TextAlign.center,
+                                    Icon(
+                                      Icons.verified_rounded,
+                                      size: 14,
+                                      color: _isHydrawav3Only
+                                          ? ThemeConstants.accent
+                                          : ThemeConstants.textTertiary,
                                     ),
-                                    const SizedBox(height: 8),
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 24),
-                                      child: Text(
-                                        'Make sure your Hydra device is powered on and in range.',
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(
-                                          color: ThemeConstants.textTertiary,
-                                          fontSize: 12,
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      'Hydrawav3',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: _isHydrawav3Only
+                                            ? ThemeConstants.accent
+                                            : ThemeConstants.textSecondary,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    SizedBox(
+                                      width: 34,
+                                      height: 22,
+                                      child: FittedBox(
+                                        fit: BoxFit.contain,
+                                        alignment: Alignment.centerRight,
+                                        child: Switch.adaptive(
+                                          value: _isHydrawav3Only,
+                                          activeColor: ThemeConstants.accent,
+                                          materialTapTargetSize:
+                                              MaterialTapTargetSize.shrinkWrap,
+                                          onChanged: (value) => setModalState(
+                                            () => _isHydrawav3Only = value,
+                                          ),
                                         ),
                                       ),
                                     ),
                                   ],
                                 ),
                               ),
-                            ),
-                          const SizedBox(height: 16),
-                          SizedBox(
-                            width: double.infinity,
-                            height: 48,
-                            // Discovery is always running, so don't gate this on
-                            // the momentary scan flag (it toggles every cycle and
-                            // made the button flicker between enabled/disabled).
-                            // Tapping just re-kicks the shared scanner.
-                            child: _getFilteredDevices().isNotEmpty
-                                ? OutlinedButton(
-                                    onPressed: () => _startBleScan(),
-                                    style: OutlinedButton.styleFrom(
-                                      side: BorderSide(
-                                          color: ThemeConstants.border),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(16),
-                                      ),
+                              const SizedBox(height: 40),
+                              // BLE Discovery - live results from the shared scanner
+                              if (_isDeviceConnected &&
+                                  _connectedDeviceMac != null)
+                                _buildSelectedPairingCard(context)
+                              else if (_getFilteredDevices().isNotEmpty)
+                                SizedBox(
+                                  height: 240,
+                                  child: SingleChildScrollView(
+                                    child: Column(
+                                      children: _getFilteredDevices()
+                                          .map((device) =>
+                                              _buildDeviceItem(context, device))
+                                          .toList(),
                                     ),
-                                    child: Text('RESCAN AREA',
-                                        style: TextStyle(
+                                  ),
+                                )
+                              else
+                                // Discovery runs continuously (scan → brief pause →
+                                // rescan), so the platform scan flag toggles every
+                                // cycle. Bind the empty state to a single steady
+                                // "searching" view instead of that flag so it no
+                                // longer flickers between a spinner and a "no
+                                // devices" message while we keep looking.
+                                SizedBox(
+                                  height: 200,
+                                  child: Center(
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        Text(
+                                          'Searching for Hydrawav3 Devices',
+                                          style: TextStyle(
+                                            color: ThemeConstants.textSecondary,
                                             fontSize: 14,
-                                            fontWeight: FontWeight.w700,
-                                            color:
-                                                ThemeConstants.textSecondary)),
-                                  )
-                                : ElevatedButton(
-                                    onPressed: () => _startBleScan(),
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: ThemeConstants.accent,
-                                      disabledBackgroundColor:
-                                          ThemeConstants.surfaceVariant,
-                                      shape: RoundedRectangleBorder(
-                                          borderRadius:
-                                              BorderRadius.circular(16)),
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                          textAlign: TextAlign.center,
+                                        ),
+                                        const SizedBox(height: 8),
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 24),
+                                          child: Text(
+                                            'Make sure your Hydra device is powered on and in range.',
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              color:
+                                                  ThemeConstants.textTertiary,
+                                              fontSize: 12,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                    child: Text('RESCAN AREA',
-                                        style: TextStyle(
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.w700,
-                                            color: _onAccent(context))),
                                   ),
-                          ),
-                        ] else ...[
-                          // Manual Entry Form
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 16, vertical: 20),
-                            decoration: BoxDecoration(
-                              color:
-                                  ThemeConstants.accent.withValues(alpha: 0.1),
-                              border: Border.all(
-                                color: ThemeConstants.accent
-                                    .withValues(alpha: 0.22),
-                              ),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'MANUAL ENTRY IS RESTRICTED TO VERIFIED DEVICE MAC IDENTIFIERS ONLY.',
-                                  style: TextStyle(
-                                      fontSize: 12,
-                                      color: ThemeConstants.accent,
-                                      fontWeight: FontWeight.w600),
                                 ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 24),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text('HARDWARE FRIENDLY NAME',
-                                  style: TextStyle(
-                                      fontSize: 11,
-                                      color: ThemeConstants.textSecondary,
-                                      fontWeight: FontWeight.w600,
-                                      letterSpacing: 0.3)),
-                              const SizedBox(height: 8),
-                              TextFormField(
-                                controller: _nameCtrl,
-                                style: TextStyle(
-                                    color: ThemeConstants.textPrimary),
-                                decoration: InputDecoration(
-                                  hintText: 'e.g. Recovery_Sun_A',
-                                  hintStyle: TextStyle(
-                                      color: ThemeConstants.textTertiary,
-                                      fontSize: 14),
-                                  filled: true,
-                                  fillColor: ThemeConstants.surfaceVariant
-                                      .withValues(alpha: 0.42),
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(8),
-                                    borderSide: BorderSide(
-                                        color: ThemeConstants.border),
-                                  ),
-                                  enabledBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(8),
-                                    borderSide: BorderSide(
-                                        color: ThemeConstants.border),
-                                  ),
-                                  contentPadding: const EdgeInsets.symmetric(
-                                      horizontal: 12, vertical: 10),
-                                ),
-                                validator: (v) =>
-                                    (v == null || v.trim().isEmpty)
-                                        ? 'Required'
-                                        : null,
-                              ),
-                              const SizedBox(height: 20),
-                              Text('MAC IDENTIFIER (XX:XX:XX:XX:XX:XX)',
-                                  style: TextStyle(
-                                      fontSize: 11,
-                                      color: ThemeConstants.textSecondary,
-                                      fontWeight: FontWeight.w600,
-                                      letterSpacing: 0.3)),
-                              const SizedBox(height: 8),
-                              TextFormField(
-                                controller: _serialCtrl,
-                                inputFormatters: [_MacInputFormatter()],
-                                style: TextStyle(
-                                    color: ThemeConstants.textPrimary),
-                                decoration: InputDecoration(
-                                  hintText: '00:00:00:00:00:00',
-                                  hintStyle: TextStyle(
-                                      color: ThemeConstants.textTertiary,
-                                      fontSize: 14),
-                                  filled: true,
-                                  fillColor: ThemeConstants.surfaceVariant
-                                      .withValues(alpha: 0.42),
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(8),
-                                    borderSide: BorderSide(
-                                        color: ThemeConstants.border),
-                                  ),
-                                  enabledBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(8),
-                                    borderSide: BorderSide(
-                                        color: ThemeConstants.border),
-                                  ),
-                                  contentPadding: const EdgeInsets.symmetric(
-                                      horizontal: 12, vertical: 10),
-                                ),
-                                validator: (v) {
-                                  if (v == null || v.trim().isEmpty) {
-                                    return 'Required';
-                                  }
-
-                                  final macRegex = RegExp(
-                                      r'^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$');
-                                  if (!macRegex.hasMatch(v.trim())) {
-                                    return 'Invalid MAC address';
-                                  }
-
-                                  return null;
-                                },
-                              ),
-                              const SizedBox(height: 24),
+                              const SizedBox(height: 16),
                               SizedBox(
                                 width: double.infinity,
                                 height: 48,
-                                child: ElevatedButton(
-                                  onPressed: _submitting
-                                      ? null
-                                      : () => _registerDevice(context),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: ThemeConstants.accent,
-                                    shape: RoundedRectangleBorder(
-                                        borderRadius:
-                                            BorderRadius.circular(16)),
+                                // Discovery is always running, so don't gate this on
+                                // the momentary scan flag (it toggles every cycle and
+                                // made the button flicker between enabled/disabled).
+                                // Tapping just re-kicks the shared scanner.
+                                child: _getFilteredDevices().isNotEmpty
+                                    ? OutlinedButton(
+                                        onPressed: () => _startBleScan(),
+                                        style: OutlinedButton.styleFrom(
+                                          side: BorderSide(
+                                              color: ThemeConstants.border),
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius:
+                                                BorderRadius.circular(16),
+                                          ),
+                                        ),
+                                        child: Text('RESCAN AREA',
+                                            style: TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w700,
+                                                color: ThemeConstants
+                                                    .textSecondary)),
+                                      )
+                                    : ElevatedButton(
+                                        onPressed: () => _startBleScan(),
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor:
+                                              ThemeConstants.accent,
+                                          disabledBackgroundColor:
+                                              ThemeConstants.surfaceVariant,
+                                          shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(16)),
+                                        ),
+                                        child: Text('RESCAN AREA',
+                                            style: TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w700,
+                                                color: _onAccent(context))),
+                                      ),
+                              ),
+                            ] else ...[
+                              // Manual Entry Form
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 16, vertical: 20),
+                                decoration: BoxDecoration(
+                                  color: ThemeConstants.accent
+                                      .withValues(alpha: 0.1),
+                                  border: Border.all(
+                                    color: ThemeConstants.accent
+                                        .withValues(alpha: 0.22),
                                   ),
-                                  child: _submitting
-                                      ? const SizedBox(
-                                          height: 20,
-                                          width: 20,
-                                          child: CircularProgressIndicator(
-                                              strokeWidth: 2,
-                                              color: Colors.black))
-                                      : Text('REGISTER ASSET',
-                                          style: TextStyle(
-                                              fontSize: 14,
-                                              fontWeight: FontWeight.w700,
-                                              color: _onAccent(context))),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'MANUAL ENTRY IS RESTRICTED TO VERIFIED DEVICE MAC IDENTIFIERS ONLY.',
+                                      style: TextStyle(
+                                          fontSize: 12,
+                                          color: ThemeConstants.accent,
+                                          fontWeight: FontWeight.w600),
+                                    ),
+                                  ],
                                 ),
                               ),
+                              const SizedBox(height: 24),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text('HARDWARE FRIENDLY NAME',
+                                      style: TextStyle(
+                                          fontSize: 11,
+                                          color: ThemeConstants.textSecondary,
+                                          fontWeight: FontWeight.w600,
+                                          letterSpacing: 0.3)),
+                                  const SizedBox(height: 8),
+                                  TextFormField(
+                                    controller: _nameCtrl,
+                                    style: TextStyle(
+                                        color: ThemeConstants.textPrimary),
+                                    decoration: InputDecoration(
+                                      hintText: 'e.g. Recovery_Sun_A',
+                                      hintStyle: TextStyle(
+                                          color: ThemeConstants.textTertiary,
+                                          fontSize: 14),
+                                      filled: true,
+                                      fillColor: ThemeConstants.surfaceVariant
+                                          .withValues(alpha: 0.42),
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                        borderSide: BorderSide(
+                                            color: ThemeConstants.border),
+                                      ),
+                                      enabledBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                        borderSide: BorderSide(
+                                            color: ThemeConstants.border),
+                                      ),
+                                      contentPadding:
+                                          const EdgeInsets.symmetric(
+                                              horizontal: 12, vertical: 10),
+                                    ),
+                                    validator: (v) =>
+                                        (v == null || v.trim().isEmpty)
+                                            ? 'Required'
+                                            : null,
+                                  ),
+                                  const SizedBox(height: 20),
+                                  Text('MAC IDENTIFIER (XX:XX:XX:XX:XX:XX)',
+                                      style: TextStyle(
+                                          fontSize: 11,
+                                          color: ThemeConstants.textSecondary,
+                                          fontWeight: FontWeight.w600,
+                                          letterSpacing: 0.3)),
+                                  const SizedBox(height: 8),
+                                  TextFormField(
+                                    controller: _serialCtrl,
+                                    inputFormatters: [_MacInputFormatter()],
+                                    style: TextStyle(
+                                        color: ThemeConstants.textPrimary),
+                                    decoration: InputDecoration(
+                                      hintText: '00:00:00:00:00:00',
+                                      hintStyle: TextStyle(
+                                          color: ThemeConstants.textTertiary,
+                                          fontSize: 14),
+                                      filled: true,
+                                      fillColor: ThemeConstants.surfaceVariant
+                                          .withValues(alpha: 0.42),
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                        borderSide: BorderSide(
+                                            color: ThemeConstants.border),
+                                      ),
+                                      enabledBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                        borderSide: BorderSide(
+                                            color: ThemeConstants.border),
+                                      ),
+                                      contentPadding:
+                                          const EdgeInsets.symmetric(
+                                              horizontal: 12, vertical: 10),
+                                    ),
+                                    validator: (v) {
+                                      if (v == null || v.trim().isEmpty) {
+                                        return 'Required';
+                                      }
+
+                                      final macRegex = RegExp(
+                                          r'^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$');
+                                      if (!macRegex.hasMatch(v.trim())) {
+                                        return 'Invalid MAC address';
+                                      }
+
+                                      return null;
+                                    },
+                                  ),
+                                  const SizedBox(height: 24),
+                                  SizedBox(
+                                    width: double.infinity,
+                                    height: 48,
+                                    child: ElevatedButton(
+                                      onPressed: _submitting
+                                          ? null
+                                          : () => _registerDevice(context),
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: ThemeConstants.accent,
+                                        shape: RoundedRectangleBorder(
+                                            borderRadius:
+                                                BorderRadius.circular(16)),
+                                      ),
+                                      child: _submitting
+                                          ? const SizedBox(
+                                              height: 20,
+                                              width: 20,
+                                              child: CircularProgressIndicator(
+                                                  strokeWidth: 2,
+                                                  color: Colors.black))
+                                          : Text('REGISTER ASSET',
+                                              style: TextStyle(
+                                                  fontSize: 14,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: _onAccent(context))),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ],
-                          ),
-                        ],
-                      ],
+                          ],
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              ),
                 );
               },
             );
@@ -2864,8 +2877,8 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
 
   /// Bluetooth-connected registered units, for the "N of M connected" line.
   int _connectedCount(List<DeviceInfo> devices) => devices
-      .where((d) => watchUnitLink(ref, d, _bleConnectCandidates(d.macAddress))
-          .connected)
+      .where((d) =>
+          watchUnitLink(ref, d, _bleConnectCandidates(d.macAddress)).connected)
       .length;
 
   @override
@@ -2879,7 +2892,8 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
       if (orgName != null && orgName.isNotEmpty) orgName,
     ].join(' · ');
     // Tablet: the list sits in the centred 680px column (v6 `97-tablet`).
-    final side = HwTablet.sidePadding(context, column: HwTablet.read, phone: 16);
+    final side =
+        HwTablet.sidePadding(context, column: HwTablet.read, phone: 16);
 
     return Scaffold(
       backgroundColor: p.bg,
@@ -3025,8 +3039,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
               Expanded(
                 child: RefreshIndicator(
                   color: p.copper,
-                  onRefresh: () =>
-                      ref.refresh(wifiDevicesByOrgProvider.future),
+                  onRefresh: () => ref.refresh(wifiDevicesByOrgProvider.future),
                   child: Builder(
                     builder: (context) {
                       // Mirror the device-list screen: only show the spinner on
@@ -3073,8 +3086,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                         physics: const AlwaysScrollableScrollPhysics(),
                         padding: const EdgeInsets.only(bottom: 24),
                         itemCount: filteredDevices.length + 1,
-                        separatorBuilder: (_, __) =>
-                            const SizedBox(height: 12),
+                        separatorBuilder: (_, __) => const SizedBox(height: 12),
                         itemBuilder: (context, index) {
                           if (index == filteredDevices.length) {
                             return Padding(
@@ -3116,7 +3128,8 @@ class _MacInputFormatter extends TextInputFormatter {
     TextEditingValue oldValue,
     TextEditingValue newValue,
   ) {
-    final stripped = newValue.text.toUpperCase().replaceAll(RegExp(r'[^0-9A-F]'), '');
+    final stripped =
+        newValue.text.toUpperCase().replaceAll(RegExp(r'[^0-9A-F]'), '');
     final hex = stripped.substring(0, stripped.length.clamp(0, 12));
 
     final buffer = StringBuffer();

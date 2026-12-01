@@ -71,8 +71,6 @@ class AuthRemoteSource {
       final response = await _nodeDio.get(ApiEndpoints.profileMeNode);
       // return UserProfile.fromJson(response.data);
       final data = response.data;
-      print("GET PROFILE RESPONSE: ${response.data}");
-      //  appLogger.i("GET PROFILE RESPONSE: $data");r
       if (data is List) {
         return UserProfile.fromJson(data[0]); // ✅ FIX
       } else {
@@ -80,7 +78,7 @@ class AuthRemoteSource {
       }
     } on DioException catch (e) {
       throw ServerException(
-        e.response?.data?['message'] ?? 'Failed to fetch profile',
+        _serverMessage(e) ?? 'Failed to fetch profile',
         statusCode: e.response?.statusCode,
       );
     }
@@ -122,8 +120,6 @@ class AuthRemoteSource {
         data: data,
       );
 
-      print("UPDATE RESPONSE: ${response.data}");
-
       final res = response.data;
 
       // ✅ Handle null or empty response (e.g., 204 No Content or 403)
@@ -141,9 +137,11 @@ class AuthRemoteSource {
         return await getProfile();
       }
     } on DioException catch (e) {
-      print("DIO ERROR: ${e.response?.statusCode} - ${e.response?.data}");
       throw ServerException(
-        e.response?.data?['message'] ?? 'Failed to update profile',
+        _serverMessage(e) ??
+            (e.response?.statusCode == 403
+                ? "You don't have permission to change this profile."
+                : 'Failed to update profile'),
         statusCode: e.response?.statusCode,
       );
     }
@@ -170,7 +168,7 @@ class AuthRemoteSource {
       );
     } on DioException catch (e) {
       throw ServerException(
-        e.response?.data?['message'] ?? 'Failed to change password',
+        _serverMessage(e) ?? 'Failed to change password',
         statusCode: e.response?.statusCode,
       );
     }
@@ -198,10 +196,16 @@ class AuthRemoteSource {
   }
 
   Future<void> forgotPassword(String userId) async {
-    final response = await _dio.put(
+    await _dio.put(
       "/api/v1/profile/me/forget-password/$userId",
     );
+  }
 
-    print("FORGOT PASSWORD: ${response.data}");
+  /// The server's `message`, when the error body is JSON. A proxy or Spring
+  /// error page comes back as text, where `data['message']` would throw.
+  static String? _serverMessage(DioException e) {
+    final data = e.response?.data;
+    final msg = data is Map ? data['message'] : null;
+    return msg is String && msg.trim().isNotEmpty ? msg : null;
   }
 }

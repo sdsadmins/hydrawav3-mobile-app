@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../utils/dev_log.dart';
 import '../utils/extensions.dart';
 
 final secureStorageProvider = Provider<SecureStorageService>((ref) {
@@ -52,10 +53,10 @@ class SecureStorageService {
           .read(key: key)
           .timeout(const Duration(seconds: 4));
     } on TimeoutException {
-      print('SECURE STORAGE READ TIMED OUT for $key (proceeding without it)');
+      devPrint('SECURE STORAGE READ TIMED OUT for $key (proceeding without it)');
       return null;
     } catch (e) {
-      print('SECURE STORAGE READ FAILED for $key: $e');
+      devPrint('SECURE STORAGE READ FAILED for $key: $e');
       unawaited(_recoverFromCorruption());
       return null;
     }
@@ -73,9 +74,9 @@ class SecureStorageService {
           .write(key: key, value: value)
           .timeout(const Duration(seconds: 4));
     } on TimeoutException {
-      print('SECURE STORAGE WRITE TIMED OUT for $key');
+      devPrint('SECURE STORAGE WRITE TIMED OUT for $key');
     } catch (e) {
-      print('SECURE STORAGE WRITE FAILED for $key: $e');
+      devPrint('SECURE STORAGE WRITE FAILED for $key: $e');
       unawaited(_recoverFromCorruption());
     }
   }
@@ -85,9 +86,9 @@ class SecureStorageService {
     try {
       await _storage.delete(key: key).timeout(const Duration(seconds: 4));
     } on TimeoutException {
-      print('SECURE STORAGE DELETE TIMED OUT for $key');
+      devPrint('SECURE STORAGE DELETE TIMED OUT for $key');
     } catch (e) {
-      print('SECURE STORAGE DELETE FAILED for $key: $e');
+      devPrint('SECURE STORAGE DELETE FAILED for $key: $e');
     }
   }
 
@@ -96,7 +97,7 @@ class SecureStorageService {
   Future<void> _recoverFromCorruption() async {
     try {
       await _storage.deleteAll().timeout(const Duration(seconds: 4));
-      print('SECURE STORAGE: reset after corruption');
+      devPrint('SECURE STORAGE: reset after corruption');
     } catch (_) {
       // Nothing more we can safely do here.
     }
@@ -157,9 +158,9 @@ class SecureStorageService {
     try {
       await _storage.deleteAll().timeout(const Duration(seconds: 4));
     } on TimeoutException {
-      print('SECURE STORAGE clearAll TIMED OUT');
+      devPrint('SECURE STORAGE clearAll TIMED OUT');
     } catch (e) {
-      print('SECURE STORAGE clearAll FAILED: $e');
+      devPrint('SECURE STORAGE clearAll FAILED: $e');
     }
   }
 }

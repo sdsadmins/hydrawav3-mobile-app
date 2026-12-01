@@ -554,7 +554,8 @@ class HwBackBar extends StatelessWidget {
       child: Row(
         children: [
           if (onBack != null) ...[
-            HwIconButton(asset: HwIcons.back, onTap: onBack!),
+            HwIconButton(
+                asset: HwIcons.back, onTap: onBack!, semanticLabel: 'Back'),
             const SizedBox(width: HwSpace.s3),
           ],
           Expanded(
@@ -602,18 +603,27 @@ class HwIconButton extends StatelessWidget {
   final Color? color;
   final double size;
 
+  /// What a screen reader announces ("Back", "Close"…). The icon alone
+  /// says nothing to TalkBack/VoiceOver.
+  final String? semanticLabel;
+
   const HwIconButton({
     super.key,
     required this.asset,
     required this.onTap,
     this.color,
     this.size = 40,
+    this.semanticLabel,
   });
 
   @override
   Widget build(BuildContext context) {
     final p = RefPalette.of(context);
-    return HwPress(
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      excludeSemantics: semanticLabel != null,
+      child: HwPress(
       scale: 0.9,
       onTap: onTap,
       child: Container(
@@ -627,6 +637,7 @@ class HwIconButton extends StatelessWidget {
         child: Center(
           child: HwIcon(asset, size: 19, color: color ?? p.ink2),
         ),
+      ),
       ),
     );
   }

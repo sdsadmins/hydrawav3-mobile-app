@@ -381,3 +381,15 @@ class SessionCoach {
   List<CoachProtocolRef> protocolsFor(String? supportType) =>
       _choiceFor(supportType).all;
 }
+
+/// "Set 2 · Hamstrings", or just "Set 2" when the stored name is empty or is
+/// itself "Set N" (coach runs save names like "Set 1", which read
+/// "Set 1 · Set 1").
+String setTitle(int index, String name) {
+  final n = name.trim();
+  final label = 'Set ${index + 1}';
+  if (n.isEmpty || RegExp(r'^set\s*\d+$', caseSensitive: false).hasMatch(n)) {
+    return label;
+  }
+  return '$label · $n';
+}

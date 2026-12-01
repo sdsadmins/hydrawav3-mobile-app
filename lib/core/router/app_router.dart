@@ -115,7 +115,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         if (!isAuth && !isClientAuth) return RoutePaths.login;
         if (isClientAuth && !isAuth) return RoutePaths.clientHome;
         if (!hasSelectedOrg) return '/select-organization';
-        return RoutePaths.devices;
+        // Reopening the app lands on the Hub (v6), not the Session tab.
+        return RoutePaths.home;
       }
 
       // ⏳ Still checking the stored token → don't redirect yet.
@@ -144,8 +145,8 @@ final routerProvider = Provider<GoRouter>((ref) {
 
       // ✅ Practitioner logged in + org selected
       if (isAuth && hasSelectedOrg && isAuthRoute) {
-        // Redirect authenticated users to the device list first.
-        return RoutePaths.devices;
+        // Signed in with an org → the Hub (v6 home).
+        return RoutePaths.home;
       }
 
       return null;

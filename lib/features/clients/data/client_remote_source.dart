@@ -84,6 +84,19 @@ class ClientRemoteSource {
     }
   }
 
+  /// `DELETE /clients/:clientId` (web parity: `deleteClient` in
+  /// `actions/action.ts`).
+  Future<void> deleteClient(String clientId) async {
+    try {
+      await _dio.delete(ApiEndpoints.clientPatch(clientId));
+    } on DioException catch (e) {
+      throw ServerException(
+        _message(e, 'Failed to delete client'),
+        statusCode: e.response?.statusCode,
+      );
+    }
+  }
+
   /// `POST /clients`.
   Future<Client> create(CreateClientRequest request) async {
     try {

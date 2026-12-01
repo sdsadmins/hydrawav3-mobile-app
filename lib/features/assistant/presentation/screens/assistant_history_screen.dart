@@ -123,7 +123,10 @@ class AssistantHistoryScreen extends StatelessWidget {
                           clientId: clientId,
                           build: _protocols,
                           skeleton: const _ProtocolsSkeleton()),
-                      _SessionsTab(clientId: clientId, build: _usage),
+                      _SessionsTab(
+                          clientId: clientId,
+                          build: (c, s) =>
+                              _usage(c, s, guest: clientId == null)),
                       _SessionsTab(clientId: clientId, build: _outcomes),
                       _ChatTab(clientId: clientId, name: name),
                     ],
@@ -340,7 +343,9 @@ Widget _protocols(BuildContext context, List<SessionHistoryItem> sessions) {
     for (final pr in s.protocols) {
       final name = (pr.protocol ?? '').trim();
       if (name.isEmpty) continue;
-      final qa = pr.questionAnswers;
+      // Ranked answers only, as on the Hub: free text (rank 0) carries no
+      // helped/not-helped signal.
+      final qa = pr.questionAnswers.where((q) => q.rank > 0).toList();
       final helped = qa.isEmpty
           ? null
           : qa.where((q) => q.rank >= 4).length * 2 >= qa.length;
@@ -657,7 +662,10 @@ class _ProtocolsSkeletonState extends State<_ProtocolsSkeleton>
 
 // ── Usage ───────────────────────────────────────────────────────────────────
 
-Widget _usage(BuildContext context, List<SessionHistoryItem> sessions) {
+/// [guest]: these are the org's guest sessions, not one client's — said on
+/// the chart so its count isn't read against the org-wide "today" figure.
+Widget _usage(BuildContext context, List<SessionHistoryItem> sessions,
+    {bool guest = false}) {
   final p = RefPalette.of(context);
   var secs = 0;
   DateTime? last;
@@ -716,6 +724,7 @@ Widget _usage(BuildContext context, List<SessionHistoryItem> sessions) {
       ]),
       const _Eyebrow('Sessions per week'),
       _WeeklyChart(
+        scope: guest ? 'guest sessions' : 'sessions',
         weeks: weeks,
         starts: [
           for (var i = 0; i < 8; i++)
@@ -734,7 +743,11 @@ class _WeeklyChart extends StatelessWidget {
 
   /// Each week's Monday, same order.
   final List<DateTime> starts;
-  const _WeeklyChart({required this.weeks, required this.starts});
+
+  /// What is counted ("sessions" for one client, "guest sessions").
+  final String scope;
+  const _WeeklyChart(
+      {required this.weeks, required this.starts, this.scope = 'sessions'});
 
   static const _months = [
     'Jan',
@@ -816,7 +829,7 @@ class _WeeklyChart extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 3),
-                    Text('this week · $lastWeek last week',
+                    Text('$scope this week · $lastWeek last week',
                         style: TextStyle(fontSize: 12, color: p.ink3)),
                   ],
                 ),
@@ -972,7 +985,11 @@ Widget _outcomes(BuildContext context, List<SessionHistoryItem> sessions) {
             _Check(s.createdAt!, (pr.protocol ?? '').trim(), qa.question.trim(),
                 qa.answer.trim(), qa.rank),
   ]..sort((a, b) => b.at.compareTo(a.at));
-  final score = scoreOf([for (final c in checks) PulseCheck(c.at, c.helped)]);
+  // Ranked answers only (the Hub rule) — a free-text answer is not a "no".
+  final score = scoreOf([
+    for (final c in checks)
+      if (c.rank > 0) PulseCheck(c.at, c.helped),
+  ]);
 
   if (checks.isEmpty) {
     return ListView(
@@ -1002,7 +1019,7 @@ Widget _outcomes(BuildContext context, List<SessionHistoryItem> sessions) {
 
   // By protocol: helped % per protocol, most checked first.
   final byProtocol = <String, List<_Check>>{};
-  for (final c in checks.where((c) => c.protocol.isNotEmpty)) {
+  for (final c in checks.where((c) => c.protocol.isNotEmpty && c.rank > 0)) {
     byProtocol.putIfAbsent(c.protocol, () => []).add(c);
   }
   final protocols = byProtocol.entries.toList()
@@ -1529,7 +1546,8 @@ PadSetPayload savedPlacementPayload(
   final recoveryShape = (data['discipline'] ?? '').toString().trim().isEmpty &&
       (data['pathway'] != null ||
           data['point'] is Map ||
-          (sets is List && sets.whereType<Map>().any((s) => s['pads'] is List)));
+          (sets is List &&
+              sets.whereType<Map>().any((s) => s['pads'] is List)));
   if (recoveryShape) {
     return RecoveryPlacement.fromJson(data, regionLabel: regionLabel).payload;
   }
@@ -1549,85 +1567,95 @@ class _PlacementCard extends StatelessWidget {
     final region = message.message.replaceFirst('Pad placement: ', '').trim();
     final payload = savedPlacementPayload(message.placement!, region);
     final recovery = payload.discipline == 'recovery';
-    final title =
-        payload.displayName.isNotEmpty ? payload.displayName : region;
+    final title = payload.displayName.isNotEmpty ? payload.displayName : region;
     final sets = payload.sets.length;
+    // The whole card opens the 3D view, not only the pill.
+    void open() => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => PadMapScreen(
+              payload: payload,
+              clientName: clientName,
+              title: recovery ? 'Recovery Placement' : 'Performance Placement',
+              preloadProtocol: !recovery,
+            ),
+          ),
+        );
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-        decoration: BoxDecoration(
-          gradient: p.heroGrad,
-          borderRadius: BorderRadius.circular(18),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 42,
-              height: 42,
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: .1),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: const Icon(Icons.accessibility_new_rounded,
-                  color: Colors.white),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(18),
+        clipBehavior: Clip.antiAlias,
+        child: Ink(
+          decoration: BoxDecoration(
+            gradient: p.heroGrad,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: InkWell(
+            onTap: open,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              child: Row(
                 children: [
-                  Text(recovery ? 'RECOVERY PLACEMENT' : 'PAD PLACEMENT',
-                      style: const TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 1,
-                          color: Color(0xFFDDCABF))),
-                  Text(title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white)),
-                  if (sets > 0)
-                    Text('$sets set${sets == 1 ? '' : 's'} · Sun & Moon',
-                        style: const TextStyle(
-                            fontSize: 12, color: Color(0xFFDDCABF))),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            Material(
-              borderRadius: BorderRadius.circular(999),
-              clipBehavior: Clip.antiAlias,
-              child: Ink(
-                decoration: BoxDecoration(gradient: p.sunGrad),
-                child: InkWell(
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => PadMapScreen(
-                        payload: payload,
-                        clientName: clientName,
-                        title: recovery
-                            ? 'Recovery Placement'
-                            : 'Performance Placement',
-                        preloadProtocol: !recovery,
+                  Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: .1),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(Icons.accessibility_new_rounded,
+                        color: Colors.white),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(recovery ? 'RECOVERY PLACEMENT' : 'PAD PLACEMENT',
+                            style: const TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 1,
+                                color: Color(0xFFDDCABF))),
+                        Text(title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.white)),
+                        if (sets > 0)
+                          Text('$sets set${sets == 1 ? '' : 's'} · Sun & Moon',
+                              style: const TextStyle(
+                                  fontSize: 12, color: Color(0xFFDDCABF))),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Material(
+                    borderRadius: BorderRadius.circular(999),
+                    clipBehavior: Clip.antiAlias,
+                    child: Ink(
+                      decoration: BoxDecoration(gradient: p.sunGrad),
+                      child: InkWell(
+                        onTap: open,
+                        child: const Padding(
+                          padding:
+                              EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                          child: Text('View in 3D',
+                              style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF2A1A12))),
+                        ),
                       ),
                     ),
                   ),
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                    child: Text('View in 3D',
-                        style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF2A1A12))),
-                  ),
-                ),
+                ],
               ),
             ),
-          ],
+          ),
         ),
       ),
     );

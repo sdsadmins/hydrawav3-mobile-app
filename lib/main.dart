@@ -40,6 +40,7 @@ void main() async {
   try {
     final info = await PackageInfo.fromPlatform();
     AppConfigStore.appVersion = info.version;
+    AppConfigStore.appBuild = info.buildNumber;
     // APK / TestFlight → the test Node server; App Store / Play → live.
     AppConfigStore.testInstall =
         AppConfigStore.isTestInstall(info.installerStore);

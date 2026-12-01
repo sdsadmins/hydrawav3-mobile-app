@@ -69,6 +69,10 @@ class _ProfileSheetState extends ConsumerState<_ProfileSheet> {
       setState(() {
         _name.text = profile.displayName;
         _email.text = profile.email ?? '';
+        _phone.text = profile.phone ?? '';
+        // the server may send a full timestamp; the field shows the date
+        final dob = profile.dob ?? '';
+        _dob.text = dob.length >= 10 ? dob.substring(0, 10) : dob;
         _loading = false;
       });
     } catch (_) {
@@ -91,8 +95,9 @@ class _ProfileSheetState extends ConsumerState<_ProfileSheet> {
       await ref.read(authRemoteSourceProvider).updateProfile({
         'firstName': parts.isNotEmpty ? parts.first : '',
         'lastName': parts.length > 1 ? parts.sublist(1).join(' ') : '',
-        'phone': _phone.text.trim(),
-        'dateOfBirth': _dob.text.trim(),
+        // Left out when empty so a save never blanks what's stored.
+        if (_phone.text.trim().isNotEmpty) 'phone': _phone.text.trim(),
+        if (_dob.text.trim().isNotEmpty) 'dateOfBirth': _dob.text.trim(),
       });
       await ref.read(authStateProvider.notifier).refreshProfile();
       if (!mounted) return;

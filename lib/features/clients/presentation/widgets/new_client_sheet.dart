@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/utils/extensions.dart';
+import '../../../../core/error/exceptions.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../devices/presentation/providers/players_provider.dart';
 import '../../../devices/presentation/widgets/plan_sheet.dart';
@@ -60,6 +60,10 @@ class _ClientAthleteFormState extends ConsumerState<_ClientAthleteForm> {
   final Set<String> _positionIds = {}; // Position ObjectIds
   bool _saving = false;
 
+  /// Shown inside the sheet, just above the button. A SnackBar would sit on
+  /// the screen behind the sheet, over the "Create" button.
+  String? _error;
+
   @override
   void dispose() {
     for (final c in [_name, _nickname, _age, _feet, _inches, _pounds, _jersey]) {
@@ -71,7 +75,7 @@ class _ClientAthleteFormState extends ConsumerState<_ClientAthleteForm> {
   OrgSport? _effectiveSport(List<OrgSport> sports) =>
       _sport ?? (sports.isNotEmpty ? sports.first : null);
 
-  void _snack(String msg) => context.showSnackBar(msg, isError: true);
+  void _snack(String msg) => setState(() => _error = msg);
 
   Future<void> _submit() async {
     final name = _name.text.trim();
@@ -135,7 +139,10 @@ class _ClientAthleteFormState extends ConsumerState<_ClientAthleteForm> {
       );
     }
 
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
     try {
       final created = await ref.read(clientRepositoryProvider).create(request);
       ref.read(selectedClientProvider.notifier).state = created;
@@ -144,7 +151,8 @@ class _ClientAthleteFormState extends ConsumerState<_ClientAthleteForm> {
       if (mounted) Navigator.of(context).pop(created);
     } catch (e) {
       if (mounted) {
-        _snack('Failed to create ${_athlete ? 'athlete' : 'client'}: $e');
+        final why = e is ServerException ? e.message : '$e';
+        _snack('Failed to create ${_athlete ? 'athlete' : 'client'}: $why');
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -299,6 +307,18 @@ class _ClientAthleteFormState extends ConsumerState<_ClientAthleteForm> {
             ),
           ],
           const SizedBox(height: 18),
+          if (_error != null) ...[
+            Text(
+              _error!,
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 1.4,
+                fontWeight: FontWeight.w600,
+                color: Theme.of(context).colorScheme.error,
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
           PlanPrimaryButton(
             label: athlete ? 'Create athlete' : 'Create client',
             busy: _saving,

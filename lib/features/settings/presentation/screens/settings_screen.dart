@@ -221,6 +221,33 @@ class SettingsScreen extends ConsumerWidget {
                       // flow"; the trailing clause is demo-harness wording.
                       label: 'Sign out',
                       onTap: () async {
+                        // One tap shouldn't sign out by accident.
+                        final p = RefPalette.of(context);
+                        final ok = await showDialog<bool>(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            backgroundColor: p.card,
+                            title: Text('Sign out?',
+                                style: TextStyle(color: p.ink)),
+                            content: Text(
+                              'You will need to sign in again to use the app.',
+                              style: TextStyle(color: p.ink2),
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(ctx, false),
+                                child: const Text('Cancel'),
+                              ),
+                              TextButton(
+                                onPressed: () => Navigator.pop(ctx, true),
+                                style: TextButton.styleFrom(
+                                    foregroundColor: p.low),
+                                child: const Text('Sign out'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (ok != true || !context.mounted) return;
                         // v6 `signOutPreview`: sign out through the splash.
                         // Grab what we need first — this screen goes away
                         // as soon as the splash is pushed.
@@ -1950,7 +1977,8 @@ class _DevicesSection extends ConsumerWidget {
                 : '$connected of $total units connected · scan, rename, '
                     'Wi-Fi setup',
             trailing: HwIcon(HwIcons.chev, size: 18, color: p.ink3),
-            onTap: () => context.go(RoutePaths.devices),
+            // v6 `renderDevices` — the Device Center, not the Session Plan.
+            onTap: () => context.push(RoutePaths.deviceRegister),
           ),
         ),
       ],

@@ -14,20 +14,25 @@ import '../providers/client_providers.dart';
 /// `PATCH /clients/:id` has always existed but was used only by the four lease
 /// operations; nothing could change a name, sport or jersey number after
 /// creation. This is that missing path.
+///
+/// [onDeleted] runs after the client was deleted (the sheet is already
+/// closed), so a screen showing this client can leave it.
 Future<bool?> showEditClientSheet(
   BuildContext context,
   WidgetRef ref,
-  Client client,
-) {
+  Client client, {
+  VoidCallback? onDeleted,
+}) {
   return showHwSheet<bool>(
     context: context,
-    builder: (_) => _EditClientSheet(client: client),
+    builder: (_) => _EditClientSheet(client: client, onDeleted: onDeleted),
   );
 }
 
 class _EditClientSheet extends ConsumerStatefulWidget {
   final Client client;
-  const _EditClientSheet({required this.client});
+  final VoidCallback? onDeleted;
+  const _EditClientSheet({required this.client, this.onDeleted});
 
   @override
   ConsumerState<_EditClientSheet> createState() => _EditClientSheetState();
@@ -50,6 +55,7 @@ class _EditClientSheetState extends ConsumerState<_EditClientSheet> {
   late final _phone = TextEditingController(text: widget.client.phone ?? '');
 
   bool _saving = false;
+  bool _deleting = false;
   String? _error;
 
   @override
@@ -77,10 +83,12 @@ class _EditClientSheetState extends ConsumerState<_EditClientSheet> {
       if (value != original) patch[key] = value;
     }
 
-    put('clientName', _name.text.trim(), widget.client.clientName);
+    // `clientName` and `phone` are NOT sent: the server's PATCH /clients/:id
+    // rejects them ("property clientName should not exist", 400 — checked on
+    // test and live 2026-11-13). Their fields are read-only until it allows
+    // them; send them again then.
     put('nickname', _nickname.text.trim(),
         widget.client.nickname ?? '');
-    put('phone', _phone.text.trim(), widget.client.phone ?? '');
     final age = int.tryParse(_age.text.trim());
     if (age != null && age != widget.client.age) patch['age'] = age;
 
@@ -122,6 +130,66 @@ class _EditClientSheetState extends ConsumerState<_EditClientSheet> {
     }
   }
 
+  Future<void> _delete() async {
+    final p = RefPalette.of(context);
+    final who = _isPlayer ? 'player' : 'client';
+    if (widget.client.leaseActive) {
+      setState(() => _error =
+          'This $who has an active device lease. End the lease before deleting.');
+      return;
+    }
+    final name = widget.client.displayName;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: p.card,
+        title: Text('Delete $who', style: TextStyle(color: p.ink)),
+        content: Text(
+          'This permanently deletes $name. This action cannot be undone.',
+          style: TextStyle(color: p.ink2),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: TextButton.styleFrom(foregroundColor: p.low),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() {
+      _deleting = true;
+      _error = null;
+    });
+    try {
+      await ref.read(clientRepositoryProvider).deleteClient(widget.client.id);
+      ref.invalidate(clientListProvider);
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      Navigator.pop(context, true);
+      widget.onDeleted?.call();
+      messenger.showSnackBar(SnackBar(content: Text('$name deleted')));
+    } on ServerException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _deleting = false;
+        _error = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _deleting = false;
+        _error = 'Unable to delete right now.';
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = RefPalette.of(context);
@@ -155,9 +223,7 @@ class _EditClientSheetState extends ConsumerState<_EditClientSheet> {
                   HwField(
                     label: 'Full name',
                     controller: _name,
-                    validator: (v) => (v == null || v.trim().isEmpty)
-                        ? 'Name is required.'
-                        : null,
+                    readOnly: true,
                   ),
                   HwField(label: 'Nickname', controller: _nickname),
                   if (_isPlayer) ...[
@@ -190,7 +256,14 @@ class _EditClientSheetState extends ConsumerState<_EditClientSheet> {
                     label: 'Phone',
                     controller: _phone,
                     hint: '(555) 123-4567',
-                    keyboardType: TextInputType.phone,
+                    readOnly: true,
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      "Name and phone can't be changed here yet.",
+                      style: TextStyle(fontSize: HwType.cap, color: p.ink3),
+                    ),
                   ),
                 ],
               ),
@@ -200,11 +273,26 @@ class _EditClientSheetState extends ConsumerState<_EditClientSheet> {
           HwButton(
             label: 'Save changes',
             busy: _saving,
-            onTap: _save,
+            onTap: _deleting ? null : _save,
           ),
           HwSkipLink(
             label: 'Cancel',
             onTap: () => Navigator.pop(context, false),
+          ),
+          Center(
+            child: TextButton(
+              onPressed: _saving || _deleting ? null : _delete,
+              style: TextButton.styleFrom(foregroundColor: p.low),
+              child: Text(
+                _deleting
+                    ? 'Deleting…'
+                    : (_isPlayer ? 'Delete player' : 'Delete client'),
+                style: const TextStyle(
+                  fontSize: HwType.cap,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
           ),
         ],
       ),

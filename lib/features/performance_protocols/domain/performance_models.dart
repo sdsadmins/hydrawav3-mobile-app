@@ -120,12 +120,12 @@ class ChainSummary {
   factory ChainSummary.fromJson(Map<String, dynamic> json) => ChainSummary(
         chainId: (json['chain_id'] ?? json['chainId'] ?? json['id'] ?? '')
             .toString(),
-        name: (json['label'] ??
+        name: stripNodeTag((json['label'] ??
                 json['name'] ??
                 json['chain'] ??
                 json['chain_name'] ??
                 '')
-            .toString(),
+            .toString()),
         movement: (json['movement'] ?? '').toString(),
         subtype: _blankToNull(json['subtype']),
         discipline: _blankToNull(json['discipline']),
@@ -324,10 +324,10 @@ class PadSet {
 
   factory PadSet.fromJson(Map<String, dynamic> json) => PadSet(
         setIndex: _int(json['set_index'] ?? json['setIndex'], 1),
-        role: (json['role'] ?? '').toString(),
-        placementLabel:
+        role: stripNodeTag((json['role'] ?? '').toString()),
+        placementLabel: stripNodeTag(
             (json['placement_label'] ?? json['placementLabel'] ?? '')
-                .toString(),
+                .toString()),
         clinicalReasoning:
             (json['clinical_reasoning'] ?? json['clinicalReasoning'] ?? '')
                 .toString(),
@@ -669,6 +669,12 @@ List<String> _strings(dynamic raw) {
   if (raw is String && raw.trim().isNotEmpty) return [raw.trim()];
   return const [];
 }
+
+/// The authored protocol documents name links like
+/// `Posterior thigh (node: hamstring)`; the `(node: …)` part is the engine's
+/// internal key and isn't for the practitioner.
+String stripNodeTag(String s) =>
+    s.replaceAll(RegExp(r'\s*\(node:[^)]*\)', caseSensitive: false), '').trim();
 
 String? _blankToNull(dynamic v) {
   final s = v?.toString().trim();

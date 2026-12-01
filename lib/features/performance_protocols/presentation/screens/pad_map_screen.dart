@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/hw_tokens.dart';
@@ -61,6 +64,35 @@ class PadMapScreen extends ConsumerStatefulWidget {
 class _PadMapScreenState extends ConsumerState<PadMapScreen> {
   static const _sunLegend = Color(0xFFE11D48);
   static const _moonLegend = Color(0xFF2563EB);
+
+  // v6 stage chrome (`hydrawav3-v5/60-padmap.js`): a deep-teal stage with
+  // teal-glass controls on a copper hairline, copper when active.
+  /// As v6 RENDERS the stage (not the dark gradient in 60-padmap.js): cream in
+  /// light, deep teal in dark. v6 uses a soft gradient (#FBF7F2→#EFE3D8 /
+  /// #1A242E→#121B22); these are its middle tones, flat so the WebView can
+  /// stay opaque.
+  Color get _stageBg => Theme.of(context).brightness == Brightness.dark
+      ? const Color(0xFF151F28)
+      : const Color(0xFFF5EDE4);
+  static const _glass = Color(0xE013222B);
+  static const _glassLine = Color(0x6BC09D84);
+  static const _glassInk = Color(0xFFE8DED4);
+  static const _glassMuted = Color(0xFFB7C0C7);
+  static const _glassOn = Color(0xFFC09D84);
+  static const _glassOnInk = Color(0xFF2B1D12);
+  static const _copperGrad = LinearGradient(
+    colors: [Color(0xFFDEB393), Color(0xFFC69E83), Color(0xFFB27D5C)],
+    stops: [0, .48, 1],
+  );
+
+  /// v6 "Guided placement": steps the practitioner has ticked "Placed"
+  /// (marker indices). Session-local, like the prototype.
+  final Set<int> _placed = {};
+
+  /// v6's "Drag to rotate · pinch to zoom" hint — gone on the first touch or
+  /// after 9 s.
+  bool _hintGone = false;
+  Timer? _hintTimer;
 
   // Both controllers exist because `kUseAnatomyScenePerformance` decides which
   // stage is built; the zoom cluster dispatches to whichever is live.
@@ -159,8 +191,36 @@ class _PadMapScreenState extends ConsumerState<PadMapScreen> {
     // practitioner's Left/Right pick. `markers()`'s own `padBoth` check
     // already draws an individually-bilateral pad on both sides regardless of
     // this toggle, so nothing is lost by not force-setting it here.
-    _bilateral = _data.pads.isNotEmpty &&
-        _data.pads.every((p) => p.pad.renderBothSides);
+    _bilateral =
+        _data.pads.isNotEmpty && _data.pads.every((p) => p.pad.renderBothSides);
+    _hintTimer = Timer(const Duration(seconds: 9), _dismissHint);
+  }
+
+  @override
+  void dispose() {
+    _hintTimer?.cancel();
+    super.dispose();
+  }
+
+  void _dismissHint() {
+    _hintTimer?.cancel();
+    if (!_hintGone && mounted) setState(() => _hintGone = true);
+  }
+
+  void _togglePlaced(int i) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      if (!_placed.remove(i)) _placed.add(i);
+    });
+  }
+
+  /// Front / Side / Back snaps the camera (v6 `segHTML`). Sent to the viewer
+  /// even when [_view] already says it, because a drag may have moved the
+  /// camera off that view since.
+  void _snapView(String view) {
+    _dismissHint();
+    setState(() => _view = view);
+    if (kUseAnatomyScenePerformance) _anatomy.setView(view);
   }
 
   /// The set colour for chips, legend swatches and set-note badges.
@@ -243,6 +303,7 @@ class _PadMapScreenState extends ConsumerState<PadMapScreen> {
                 trailing: HwIconButton(
                   asset: HwIcons.star,
                   onTap: _savePreset,
+                  semanticLabel: 'Save as preset',
                 ),
               ),
             ),
@@ -251,7 +312,7 @@ class _PadMapScreenState extends ConsumerState<PadMapScreen> {
                 padding: const EdgeInsets.fromLTRB(
                     HwSpace.s4, 0, HwSpace.s4, HwSpace.s5),
                 children: [
-                  _head(p, sets.length),
+                  _hero(p, sets.length),
                   // A single line directly under the title block explaining
                   // where a NAMED travelling side actually landed — shown for
                   // every card where the user asked the complaint travels
@@ -276,17 +337,10 @@ class _PadMapScreenState extends ConsumerState<PadMapScreen> {
                   // A composed point or a rerouted pathway changes what the
                   // whole placement MEANS, so they sit above it, not below.
                   if (_recovery case final r?) ..._recoveryNotices(p, r),
-                  const HwEyebrow('Placement areas · tap to focus one'),
-                  _focusChips(p, sets),
-                  const SizedBox(height: HwSpace.s3),
                   _bodyStage(p),
-                  // Directly under the stage, as the web places them — the options describe what the
-                  // stage is showing, so putting them anywhere else breaks the association.
-                  _viewOptions(p),
-                  const SizedBox(height: HwSpace.s2),
-                  _legend(p, sets),
+                  const SizedBox(height: 14),
+                  _guidedCard(p, sets),
                   const SizedBox(height: HwSpace.s3),
-                  for (final set in _shownSets(sets)) _setNote(p, set),
                   if (widget.payload.deferredSets.isNotEmpty) ...[
                     HwEyebrow('Sequence into later sessions · '
                         '${widget.payload.deferredSets.length} set${widget.payload.deferredSets.length == 1 ? '' : 's'}'),
@@ -347,64 +401,434 @@ class _PadMapScreenState extends ConsumerState<PadMapScreen> {
   List<PadSet> _shownSets(List<PadSet> sets) {
     final index = _visibleSetIndex;
     if (index == null) {
-      return _showAllSets
-          ? [...sets, ...widget.payload.deferredSets]
-          : sets;
+      return _showAllSets ? [...sets, ...widget.payload.deferredSets] : sets;
     }
     return index >= 0 && index < sets.length ? [sets[index]] : sets;
   }
 
   // ── head ───────────────────────────────────────────────────────────────────
 
-  Widget _head(RefPalette p, int count) {
+  /// v6 `heroHTML`: the dark summary card — what this placement is, for whom,
+  /// how many sets, and the Sun/Moon key. Carries everything the old title
+  /// block said (counts, later-session / not-applicable sets, context line,
+  /// chain name and subline).
+  Widget _hero(RefPalette p, int count) {
     final chain = widget.payload.chain;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          widget.title,
-          style: TextStyle(
-            fontSize: HwType.xxl,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.5,
-            color: p.ink,
+    final who = (widget.clientName ?? '').trim();
+    final chainName = (chain?.name ?? '').trim();
+    final display = widget.payload.displayName.trim();
+    final title = chainName.isNotEmpty
+        ? chainName
+        : (display.isNotEmpty ? display : widget.title);
+    final line = count <= 1
+        ? 'Two pads, one area. Here’s exactly where they go.'
+        : 'Two pads per area, $count areas. Here’s exactly where each '
+            'pair goes.';
+    final facts = <(IconData, String)>[
+      (Icons.layers_outlined, '$count set${count == 1 ? '' : 's'}'),
+      if (_deferredCount > 0)
+        (Icons.schedule_rounded, '$_deferredCount later session'),
+      if (_withheldCount > 0)
+        (Icons.block_rounded, '$_withheldCount not applicable'),
+      if (widget.payload.contextLine.isNotEmpty)
+        (Icons.graphic_eq_rounded, widget.payload.contextLine),
+    ];
+    const tan = Color(0xFFDDCABF);
+    const ivory = Color(0xFFF4EFEA);
+
+    return Container(
+      margin: const EdgeInsets.only(top: 2),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(28),
+        gradient: const LinearGradient(
+          begin: Alignment(-0.55, -1),
+          end: Alignment(0.55, 1),
+          colors: [Color(0xFF24404C), Color(0xFF192A35), Color(0xFF1F2B33)],
+          stops: [0, .45, 1],
+        ),
+        border: Border.all(color: const Color(0x1FDDCABF)),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0xBF192A35),
+            blurRadius: 36,
+            spreadRadius: -18,
+            offset: Offset(0, 16),
           ),
-        ),
-        const SizedBox(height: 3),
-        Text(
-          '$count placement set${count == 1 ? '' : 's'}'
-          // Web parity with "N set(s) of max M": say when the point authors more
-          // than this session applies, so the count never reads as the whole
-          // story — and say WHY separately for "later session" (role applies,
-          // just not yet) vs "not applicable" (role doesn't apply to this case).
-          '${_deferredCount == 0 ? '' : ' · $_deferredCount later session'}'
-          '${_withheldCount == 0 ? '' : ' · $_withheldCount not applicable'}'
-          '${widget.payload.contextLine.isEmpty ? '' : ' · ${widget.payload.contextLine}'}',
-          style: TextStyle(fontSize: HwType.cap, color: p.ink3),
-        ),
-        if (chain != null && chain.name.trim().isNotEmpty) ...[
-          const SizedBox(height: HwSpace.s2),
-          Text(
-            chain.name,
-            style: TextStyle(
-              fontSize: HwType.sm,
-              fontWeight: FontWeight.w700,
-              color: p.ink,
+        ],
+      ),
+      child: Stack(
+        children: [
+          const Positioned.fill(
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: Alignment(1, -1),
+                    radius: 1.2,
+                    colors: [Color(0x61C69E83), Color(0x00C69E83)],
+                    stops: [0, .55],
+                  ),
+                ),
+              ),
             ),
           ),
-          // The subline sits BELOW the chain name rather than beside it: it is
-          // server copy of unbounded length, so sharing a row with the name left
-          // both squeezed and overflowed the row on longer chains. On its own
-          // line it gets the full width and may wrap to two.
-          if (chain.subline.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: HwPill(chain.subline, maxLines: 2),
+          const Positioned(
+            right: -26,
+            top: -26,
+            width: 170,
+            height: 170,
+            child: IgnorePointer(child: CustomPaint(painter: _HeroRings())),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      widget.payload.isRecovery
+                          ? 'RECOVERY PLACEMENT'
+                          : 'PERFORMANCE PLACEMENT',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1.7,
+                        color: Theme.of(context).brightness == Brightness.dark
+                            ? const Color(0xFF9FAAB4)
+                            : const Color(0xFF9A918A),
+                      ),
+                    ),
+                    if (who.isNotEmpty)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 9, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: const Color(0x1AFFFFFF),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: const Color(0x33DDCABF)),
+                        ),
+                        child: Text(
+                          who,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: ivory,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Padding(
+                  padding: const EdgeInsets.only(right: 24),
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 23,
+                      height: 1.18,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.2,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  line,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    height: 1.45,
+                    color: Color(0xD1F4EFEA),
+                  ),
+                ),
+                if (chainName.isNotEmpty &&
+                    display.isNotEmpty &&
+                    display != chainName) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    display,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: tan,
+                    ),
+                  ),
+                ],
+                if (chain != null && chain.subline.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    chain.subline,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      height: 1.4,
+                      color: Color(0xB3F4EFEA),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final (icon, label) in facts) _heroFact(icon, label),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(child: _heroKey(sun: true)),
+                    const SizedBox(width: 8),
+                    Expanded(child: _heroKey(sun: false)),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _heroFact(IconData icon, String label) => Container(
+        padding: const EdgeInsets.fromLTRB(8, 5, 10, 5),
+        decoration: BoxDecoration(
+          color: const Color(0x29C69E83),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: const Color(0x57C69E83)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 13, color: const Color(0xFFDDB89A)),
+            const SizedBox(width: 5),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFFF4EFEA),
+                ),
+              ),
             ),
           ],
+        ),
+      );
+
+  /// Sun / Moon in the colours the 3D stage paints them (Nov 4: red / blue).
+  Widget _padBadge({required bool sun, double size = 34}) => Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: sun ? _sunLegend : _moonLegend,
+          boxShadow: [
+            BoxShadow(
+              color: (sun ? _sunLegend : _moonLegend).withValues(alpha: .45),
+              blurRadius: 10,
+              spreadRadius: -4,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: Icon(
+          sun ? Icons.wb_sunny_rounded : Icons.nightlight_round,
+          size: size * .55,
+          color: Colors.white,
+        ),
+      );
+
+  Widget _heroKey({required bool sun}) => Container(
+        padding: const EdgeInsets.fromLTRB(8, 8, 10, 8),
+        decoration: BoxDecoration(
+          color: const Color(0x0FFFFFFF),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0x24DDCABF)),
+        ),
+        child: Row(
+          children: [
+            _padBadge(sun: sun),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    sun ? 'Sun pad' : 'Moon pad',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      height: 1.2,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
+                  ),
+                  Text(
+                    sun ? 'Warming side' : 'Cooling side',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      height: 1.25,
+                      color: Color(0xB3F4EFEA),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+
+  /// v6 `.v5p-panel`: one rounded card under the stage — heading, 3D view
+  /// options, steps, progress, then the step cards.
+  Widget _guidedCard(RefPalette p, List<PadSet> sets) => Container(
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 4),
+        decoration: BoxDecoration(
+          color: p.card,
+          borderRadius: BorderRadius.circular(28),
+          border: Border.all(color: p.cardline),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _guidedHead(p),
+            Padding(
+              padding: const EdgeInsets.only(left: 2),
+              child: Text(
+                '3D VIEW OPTIONS',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 1.5,
+                  color: p.ink3,
+                ),
+              ),
+            ),
+            _viewOptions(p),
+            const SizedBox(height: HwSpace.s2),
+            _focusChips(p, sets),
+            _progress(p, sets),
+            const SizedBox(height: HwSpace.s2),
+            _legend(p, sets),
+            const SizedBox(height: HwSpace.s3),
+            for (final set in _shownSets(sets)) _setNote(p, set),
+          ],
+        ),
+      );
+
+  /// v6 `.v5p-ph`: "Guided placement · Place each pair, step by step".
+  Widget _guidedHead(RefPalette p) => Padding(
+        padding: const EdgeInsets.fromLTRB(2, 4, 2, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'GUIDED PLACEMENT',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 1.5,
+                color: p.copperInk,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              'Place each pair, step by step',
+              style: TextStyle(
+                fontSize: 17,
+                height: 1.25,
+                fontWeight: FontWeight.w800,
+                color: p.ink,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              'Tap a step to focus it on the body',
+              style: TextStyle(fontSize: HwType.cap, color: p.ink3),
+            ),
+          ],
+        ),
+      );
+
+  /// v6 `.v5p-prog`: "N of M sets placed" with a copper bar.
+  Widget _progress(RefPalette p, List<PadSet> sets) {
+    final n = sets.length;
+    if (n == 0) return const SizedBox.shrink();
+    final done = sets
+        .where((s) => _placed.contains(widget.payload.markerIndexOf(s)))
+        .length;
+    final all = done == n;
+    final msg = done == 0
+        ? 'Tap “Placed” as each pair goes on'
+        : (all ? 'All pads placed. Ready when you are' : 'Nice, keep going');
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(2, 12, 2, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: 8,
+            runSpacing: 2,
+            children: [
+              Text.rich(
+                TextSpan(
+                  style: TextStyle(fontSize: 12, color: p.ink2),
+                  children: [
+                    TextSpan(
+                      text: '$done of $n',
+                      style:
+                          TextStyle(fontWeight: FontWeight.w800, color: p.ink),
+                    ),
+                    TextSpan(text: ' set${n == 1 ? '' : 's'} placed'),
+                  ],
+                ),
+              ),
+              Text(
+                msg,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: all ? FontWeight.w800 : FontWeight.w600,
+                  color: all ? p.copperInk : p.ink3,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: SizedBox(
+              height: 7,
+              child: Stack(
+                children: [
+                  Positioned.fill(child: ColoredBox(color: p.bg2)),
+                  AnimatedFractionallySizedBox(
+                    duration: const Duration(milliseconds: 450),
+                    curve: Curves.easeOutCubic,
+                    widthFactor: done / n,
+                    heightFactor: 1,
+                    alignment: Alignment.centerLeft,
+                    child: const DecoratedBox(
+                      decoration: BoxDecoration(gradient: _copperGrad),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ],
-      ],
+      ),
     );
   }
 
@@ -412,10 +836,10 @@ class _PadMapScreenState extends ConsumerState<PadMapScreen> {
 
   Widget _focusChips(RefPalette p, List<PadSet> sets) {
     return SizedBox(
-      height: 44,
+      height: 54,
       child: ListView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 2),
+        padding: const EdgeInsets.fromLTRB(2, 8, 8, 2),
         children: [
           HwChip(
             label: sets.length > 1 ? 'All areas' : 'All',
@@ -638,65 +1062,92 @@ class _PadMapScreenState extends ConsumerState<PadMapScreen> {
     final suffix = set.role.trim().isNotEmpty
         ? set.role.trim()
         : set.placementLabel.trim();
+    final placed = _placed.contains(i);
     return HwPress(
       scale: 0.92,
       onTap: () => _focus(i),
-      child: AnimatedContainer(
-        duration: HwMotion.t2,
-        curve: HwMotion.ease,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(
-          color: selected ? p.tanSoft : p.chipBg,
-          borderRadius: BorderRadius.circular(HwRadius.md),
-          border: Border.all(
-            color: selected ? p.copper : p.line,
-            width: 1.5,
-          ),
-          // No shadow: these sit in a horizontally scrolling strip, where a drop
-          // shadow on each chip reads as visual noise and clips against the
-          // row's bounds. Selection is carried by the fill and the copper border.
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 9,
-              height: 9,
-              decoration: BoxDecoration(
-                color: _setColor(p, i),
-                shape: BoxShape.circle,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          AnimatedContainer(
+            duration: HwMotion.t2,
+            curve: HwMotion.ease,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: selected ? p.tanSoft : p.chipBg,
+              borderRadius: BorderRadius.circular(HwRadius.md),
+              border: Border.all(
+                color: selected ? _setColor(p, i) : p.line,
+                width: 1.5,
               ),
+              // No shadow: these sit in a horizontally scrolling strip, where a drop
+              // shadow on each chip reads as visual noise and clips against the
+              // row's bounds. Selection is carried by the fill and the copper border.
             ),
-            const SizedBox(width: HwSpace.s2),
-            Text.rich(
-              TextSpan(
-                children: [
-                  TextSpan(
-                    text: 'Set ${widget.payload.displayIndexOf(set)}',
-                    style: TextStyle(
-                      fontSize: HwType.sm,
-                      fontWeight: FontWeight.w700,
-                      color: selected ? p.copperInk : p.ink,
-                    ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 9,
+                  height: 9,
+                  decoration: BoxDecoration(
+                    color: _setColor(p, i),
+                    shape: BoxShape.circle,
                   ),
-                  if (suffix.isNotEmpty)
-                    TextSpan(
-                      text: ' · $suffix',
-                      style: TextStyle(
-                        fontSize: HwType.sm,
-                        fontWeight: FontWeight.w600,
-                        color: selected
-                            ? p.copperInk.withValues(alpha: 0.75)
-                            : p.ink3,
+                ),
+                const SizedBox(width: HwSpace.s2),
+                Text.rich(
+                  TextSpan(
+                    children: [
+                      // v6 names the guided steps "Step N".
+                      TextSpan(
+                        text: 'Step ${widget.payload.displayIndexOf(set)}',
+                        style: TextStyle(
+                          fontSize: HwType.sm,
+                          fontWeight: FontWeight.w700,
+                          color: selected ? p.copperInk : p.ink,
+                        ),
                       ),
-                    ),
-                ],
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+                      if (suffix.isNotEmpty)
+                        TextSpan(
+                          text: ' · $suffix',
+                          style: TextStyle(
+                            fontSize: HwType.sm,
+                            fontWeight: FontWeight.w600,
+                            color: selected
+                                ? p.copperInk.withValues(alpha: 0.75)
+                                : p.ink3,
+                          ),
+                        ),
+                    ],
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+          // v6 `.v5p-chipchk`: a copper tick once the step is placed.
+          Positioned(
+            top: -6,
+            right: -6,
+            child: AnimatedScale(
+              scale: placed ? 1 : 0,
+              duration: const Duration(milliseconds: 280),
+              curve: Curves.easeOutBack,
+              child: Container(
+                width: 18,
+                height: 18,
+                decoration: const BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: _copperGrad,
+                ),
+                child: const Icon(Icons.check_rounded,
+                    size: 12, color: Colors.white),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -704,69 +1155,76 @@ class _PadMapScreenState extends ConsumerState<PadMapScreen> {
   // ── body stage ─────────────────────────────────────────────────────────────
 
   Widget _bodyStage(RefPalette p) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return Container(
-      height: 380,
+      height: 440,
       decoration: BoxDecoration(
-        color: p.card2,
-        borderRadius: BorderRadius.circular(HwRadius.xl),
-        border: Border.all(color: p.cardline),
+        color: _stageBg,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: const Color(0x42C69E83)),
+        boxShadow: [
+          BoxShadow(
+            color: dark ? const Color(0xCC000000) : const Color(0x80192A35),
+            blurRadius: 40,
+            spreadRadius: -20,
+            offset: const Offset(0, 18),
+          ),
+        ],
       ),
       clipBehavior: Clip.antiAlias,
       child: Stack(
         children: [
-          Positioned.fill(child: _stage()),
-          // No Front/Back pill and no rotate button any more: the stage now
-          // claims every drag that starts on it, so the model is turned by
-          // dragging it. A button that flips to a fixed view — and a pill
-          // naming that view — both stop being true the moment you rotate.
-          Positioned(
-            top: HwSpace.s3,
-            left: HwSpace.s3,
-            child: _sunMoonLegend(p),
+          Positioned.fill(
+            child: Listener(
+              onPointerDown: (_) => _dismissHint(),
+              child: _stage(),
+            ),
           ),
           Positioned(
-            top: HwSpace.s3,
-            right: HwSpace.s3,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
+            left: 0,
+            right: 0,
+            bottom: 60,
+            child: IgnorePointer(
+              child: AnimatedOpacity(
+                opacity: _hintGone ? 0 : 1,
+                duration: const Duration(milliseconds: 450),
+                child: Center(child: _dragHint()),
+              ),
+            ),
+          ),
+          // v6 `.ry-rep-ctl.tl`: reset, then Front / Side / Back.
+          Positioned(
+            top: 10,
+            left: 10,
+            child: Row(
               children: [
-                _stageToggle(
-                  p,
-                  label: _showLabels ? 'Labels on' : 'Labels off',
-                  active: _showLabels,
-                  onTap: () => setState(() => _showLabels = !_showLabels),
-                ),
-                const SizedBox(height: HwSpace.s2),
-                _stageToggle(
-                  p,
-                  label: 'Muscles',
-                  active: _showMuscles,
-                  onTap: () => setState(() => _showMuscles = !_showMuscles),
-                ),
+                _stageBtn(Icons.refresh_rounded, 'Reset view', _resetView),
                 if (kUseAnatomyScenePerformance) ...[
-                  const SizedBox(height: HwSpace.s2),
-                  _expandButton(p),
+                  const SizedBox(width: 6),
+                  _viewSeg(),
                 ],
               ],
             ),
           ),
+          if (kUseAnatomyScenePerformance)
+            Positioned(
+              top: 10,
+              right: 10,
+              child: _stageBtn(
+                  Icons.open_in_full_rounded, 'Full screen', _openFullscreen),
+            ),
+          Positioned(bottom: 10, left: 10, child: _sunMoonLegend(p)),
+          // v6 `.ry-rep-zoomv`.
           Positioned(
-            bottom: HwSpace.s3,
-            right: HwSpace.s3,
-            child: Container(
-              decoration: BoxDecoration(
-                color: p.card,
-                borderRadius: BorderRadius.circular(HwRadius.md),
-                border: Border.all(color: p.line),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _zoomBtn(p, Icons.add, _zoomIn),
-                  _zoomBtn(p, Icons.remove, _zoomOut),
-                  _zoomBtn(p, Icons.refresh, _resetView, border: false),
-                ],
-              ),
+            bottom: 10,
+            right: 10,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _stageBtn(Icons.add_rounded, 'Zoom in', _zoomIn),
+                const SizedBox(height: 6),
+                _stageBtn(Icons.remove_rounded, 'Zoom out', _zoomOut),
+              ],
             ),
           ),
         ],
@@ -774,26 +1232,121 @@ class _PadMapScreenState extends ConsumerState<PadMapScreen> {
     );
   }
 
-  Widget _sunMoonLegend(RefPalette p) {
+  Widget _stageBtn(IconData icon, String label, VoidCallback onTap) =>
+      Semantics(
+        button: true,
+        label: label,
+        excludeSemantics: true,
+        onTap: onTap,
+        child: HwPress(
+          scale: 0.94,
+          onTap: onTap,
+          child: Container(
+            width: 44,
+            height: 44,
+            decoration: _glassBox(),
+            child: Icon(icon, size: 18, color: _glassInk),
+          ),
+        ),
+      );
+
+  BoxDecoration _glassBox({bool on = false, double radius = 12}) =>
+      BoxDecoration(
+        color: on ? _glassOn : _glass,
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(color: on ? _glassOn : _glassLine),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x80000000),
+            blurRadius: 14,
+            spreadRadius: -6,
+            offset: Offset(0, 4),
+          ),
+        ],
+      );
+
+  Widget _viewSeg() {
+    const views = [('front', 'Front'), ('side', 'Side'), ('back', 'Back')];
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: p.card,
-        borderRadius: BorderRadius.circular(HwRadius.md),
-        border: Border.all(color: p.line),
-      ),
+      padding: const EdgeInsets.all(3),
+      decoration: _glassBox(),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _legendToken(_sunLegend, '☀', 'Sun'),
-          const SizedBox(width: 12),
-          _legendToken(_moonLegend, '☾', 'Moon'),
+          for (final (key, label) in views)
+            Semantics(
+              button: true,
+              selected: _view == key,
+              label: '$label view',
+              excludeSemantics: true,
+              child: HwPress(
+                scale: 0.94,
+                onTap: () => _snapView(key),
+                child: AnimatedContainer(
+                  duration: HwMotion.t2,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: _view == key ? _glassOn : Colors.transparent,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: _view == key ? _glassOnInk : _glassMuted,
+                    ),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
   }
 
-  Widget _legendToken(Color color, String symbol, String label) {
+  Widget _dragHint() => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: const Color(0x8C192A35),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: const Color(0x52C69E83)),
+        ),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.threesixty_rounded, size: 16, color: Color(0xFFDDB89A)),
+            SizedBox(width: 7),
+            Text(
+              'Drag to rotate · pinch to zoom',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFFF4EFEA),
+              ),
+            ),
+          ],
+        ),
+      );
+
+  Widget _sunMoonLegend(RefPalette p) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(6, 5, 11, 5),
+      decoration: _glassBox(),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _legendToken(_sunLegend, '☀', 'Sun', const Color(0xFFFF9AAE)),
+          const SizedBox(width: 12),
+          _legendToken(_moonLegend, '☾', 'Moon', const Color(0xFF8FB6F5)),
+        ],
+      ),
+    );
+  }
+
+  Widget _legendToken(
+      Color color, String symbol, String label, Color labelColor) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -818,9 +1371,9 @@ class _PadMapScreenState extends ConsumerState<PadMapScreen> {
         Text(
           label,
           style: TextStyle(
-            fontSize: 10,
-            fontWeight: FontWeight.w800,
-            color: color,
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: labelColor,
           ),
         ),
       ],
@@ -887,8 +1440,6 @@ class _PadMapScreenState extends ConsumerState<PadMapScreen> {
   }
 
   Widget _stage() {
-    final p = RefPalette.of(context);
-
     void handleUnmapped(Set<String> keys) {
       if (!mounted || keys.isEmpty) return;
       setState(() => _unmappedByViewer = keys);
@@ -931,7 +1482,7 @@ class _PadMapScreenState extends ConsumerState<PadMapScreen> {
       highlightMuscles: o.highlightMuscles,
       // Matching the card behind it rather than staying transparent lets the
       // WebView composite opaquely, which is a measurable win while orbiting.
-      backgroundCss: _cssOf(p.card2),
+      backgroundCss: _cssOf(_stageBg),
       controller: _anatomy,
       onUnmapped: handleUnmapped,
       // Tapping a pad focuses its set, which is the same thing the chips above
@@ -951,21 +1502,6 @@ class _PadMapScreenState extends ConsumerState<PadMapScreen> {
   /// that starts on it (otherwise there is no vertical rotation inside a
   /// scrolling page), so full screen is where inspecting a placement properly
   /// belongs.
-  Widget _expandButton(RefPalette p) {
-    return HwPress(
-      onTap: _openFullscreen,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-        decoration: BoxDecoration(
-          color: p.card,
-          borderRadius: BorderRadius.circular(HwRadius.xs),
-          border: Border.all(color: p.line),
-        ),
-        child: Icon(Icons.open_in_full, size: 14, color: p.ink3),
-      ),
-    );
-  }
-
   void _openFullscreen() {
     // Built from the exact same [_stageOptions] the inline stage just rendered
     // from — not a second, hand-copied field list — so expanding can never show
@@ -1005,8 +1541,11 @@ class _PadMapScreenState extends ConsumerState<PadMapScreen> {
   void _zoomOut() => kUseAnatomyScenePerformance
       ? _anatomy.zoomOut()
       : _legacyAnatomy.zoomOut();
-  void _resetView() =>
-      kUseAnatomyScenePerformance ? _anatomy.reset() : _legacyAnatomy.reset();
+  void _resetView() {
+    // The viewer's reset is its front view; keep Front/Side/Back in step.
+    setState(() => _view = 'front');
+    kUseAnatomyScenePerformance ? _anatomy.reset() : _legacyAnatomy.reset();
+  }
 
   /// The web's four view options, in the web's order and with the web's wording.
   ///
@@ -1021,40 +1560,57 @@ class _PadMapScreenState extends ConsumerState<PadMapScreen> {
   /// meaningful mirrored/bilateral version of it.
   Widget _viewOptions(RefPalette p) {
     final slingLocked = _isSlingChain;
-    return Padding(
-      padding: const EdgeInsets.only(top: HwSpace.s3),
-      child: Wrap(
-        spacing: HwSpace.s2,
-        runSpacing: HwSpace.s2,
+    final chips = [
+      _optionChip(
+        p,
+        label: 'Muscle mode (solid body)',
+        active: _muscleMode,
+        onTap: () => setState(() => _muscleMode = !_muscleMode),
+      ),
+      _optionChip(
+        p,
+        label: slingLocked
+            ? 'Mirror: fixed pattern (sling)'
+            : 'Mirror: showing $_mirrorLabel',
+        active: _mirrored && !_bilateral && !slingLocked,
+        enabled: !_bilateral && !slingLocked,
+        onTap: () => setState(() => _mirrored = !_mirrored),
+      ),
+      _optionChip(
+        p,
+        label: 'Bilateral: both sides at once',
+        active: _bilateral && !slingLocked,
+        enabled: !slingLocked,
+        onTap: () => setState(() => _bilateral = !_bilateral),
+      ),
+      _optionChip(
+        p,
+        label: 'Show all sets',
+        active: _showAllSets,
+        onTap: () => setState(() => _showAllSets = !_showAllSets),
+      ),
+      _optionChip(
+        p,
+        label: 'Labels',
+        active: _showLabels,
+        onTap: () => setState(() => _showLabels = !_showLabels),
+      ),
+      _optionChip(
+        p,
+        label: 'Highlight muscles',
+        active: _showMuscles,
+        onTap: () => setState(() => _showMuscles = !_showMuscles),
+      ),
+    ];
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
         children: [
-          _optionChip(
-            p,
-            label: 'Muscle Mode (solid body)',
-            active: _muscleMode,
-            onTap: () => setState(() => _muscleMode = !_muscleMode),
-          ),
-          _optionChip(
-            p,
-            label: 'Show all sets',
-            active: _showAllSets,
-            onTap: () => setState(() => _showAllSets = !_showAllSets),
-          ),
-          _optionChip(
-            p,
-            label: slingLocked
-                ? 'Mirror: fixed pattern (sling)'
-                : 'Mirror: showing $_mirrorLabel',
-            active: _mirrored && !_bilateral && !slingLocked,
-            enabled: !_bilateral && !slingLocked,
-            onTap: () => setState(() => _mirrored = !_mirrored),
-          ),
-          _optionChip(
-            p,
-            label: 'Bilateral, both sides at once',
-            active: _bilateral && !slingLocked,
-            enabled: !slingLocked,
-            onTap: () => setState(() => _bilateral = !_bilateral),
-          ),
+          for (final (i, chip) in chips.indexed) ...[
+            if (i > 0) const SizedBox(width: 6),
+            chip,
+          ],
         ],
       ),
     );
@@ -1068,79 +1624,26 @@ class _PadMapScreenState extends ConsumerState<PadMapScreen> {
     bool enabled = true,
   }) {
     final chip = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      constraints: const BoxConstraints(minHeight: 40),
+      alignment: Alignment.center,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
       decoration: BoxDecoration(
-        color: active ? p.copper : p.card,
-        borderRadius: BorderRadius.circular(HwRadius.xs),
-        border: Border.all(color: active ? p.copper : p.line),
+        color: active ? const Color(0x29C69E83) : p.card2,
+        borderRadius: BorderRadius.circular(999),
+        border:
+            Border.all(color: active ? const Color(0x99C69E83) : p.cardline),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            active
-                ? Icons.check_box_rounded
-                : Icons.check_box_outline_blank_rounded,
-            size: 13,
-            color: active ? Colors.white : p.ink3,
-          ),
-          const SizedBox(width: 5),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 9,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 0.4,
-              color: active ? Colors.white : p.ink3,
-            ),
-          ),
-        ],
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+          color: active ? p.copperInk : p.ink2,
+        ),
       ),
     );
     if (!enabled) return Opacity(opacity: 0.45, child: chip);
     return HwPress(onTap: onTap, child: chip);
-  }
-
-  Widget _stageToggle(
-    RefPalette p, {
-    required String label,
-    required bool active,
-    required VoidCallback onTap,
-  }) {
-    return HwPress(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-        decoration: BoxDecoration(
-          color: active ? p.copper : p.card,
-          borderRadius: BorderRadius.circular(HwRadius.xs),
-          border: Border.all(color: active ? p.copper : p.line),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 9,
-            fontWeight: FontWeight.w900,
-            letterSpacing: 0.4,
-            color: active ? Colors.white : p.ink3,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _zoomBtn(RefPalette p, IconData icon, VoidCallback onTap,
-      {bool border = true}) {
-    return InkWell(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
-        decoration: BoxDecoration(
-          border: border ? Border(right: BorderSide(color: p.line)) : null,
-        ),
-        child: Icon(icon, size: 15, color: p.ink3),
-      ),
-    );
   }
 
   // ── legend + per-set notes ─────────────────────────────────────────────────
@@ -1164,7 +1667,7 @@ class _PadMapScreenState extends ConsumerState<PadMapScreen> {
               ),
               const SizedBox(width: HwSpace.s1 + 2),
               Text(
-                'Set ${widget.payload.displayIndexOf(set)}',
+                'Step ${widget.payload.displayIndexOf(set)}',
                 style: TextStyle(
                   fontSize: HwType.cap,
                   fontWeight: FontWeight.w700,
@@ -1181,140 +1684,262 @@ class _PadMapScreenState extends ConsumerState<PadMapScreen> {
     final i = widget.payload.markerIndexOf(set);
     final sun = _data.padOf(i, 'sun');
     final moon = _data.padOf(i, 'moon');
+    // From the side, front and back pads are both in view.
     final offView = [sun, moon]
         .whereType<ResolvedPad>()
-        .where((r) => r.view != _view && r.view != 'side')
+        .where((r) => _view != 'side' && r.view != _view && r.view != 'side')
         .toList();
+    final placed = _placed.contains(i);
+    final tone = _setColor(p, i);
+    final n = widget.payload.displayIndexOf(set);
+    final role = set.role.trim().isEmpty ? '' : _roleLabel(set.role);
 
+    // v6 `.v5p-step`: a step card with a set-coloured edge, a numbered badge
+    // and a "Placed" toggle; copper once placed.
     return Padding(
       padding: const EdgeInsets.only(bottom: HwSpace.s3),
-      child: HwCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+      child: AnimatedContainer(
+        duration: HwMotion.t2,
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: placed ? null : p.card2,
+          gradient: placed
+              ? const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0x1FC69E83), Color(0x0AC69E83)],
+                )
+              : null,
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(
+            color: placed ? const Color(0xFFC69E83) : p.cardline,
+            width: 1.5,
+          ),
+        ),
+        child: Stack(
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+            Positioned(
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: 5,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: placed ? null : tone.withValues(alpha: .9),
+                  gradient: placed ? _copperGrad : null,
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 12, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
                     children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: Text(
+                      AnimatedContainer(
+                        duration: HwMotion.t2,
+                        width: 34,
+                        height: 34,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: placed ? null : tone,
+                          gradient: placed ? _copperGrad : null,
+                        ),
+                        child: placed
+                            ? const Icon(Icons.check_rounded,
+                                size: 17, color: Colors.white)
+                            : Text(
+                                '$n',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white,
+                                ),
+                              ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'STEP $n${role.isEmpty ? '' : ' · ${role.toUpperCase()}'}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                height: 1.3,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 1.2,
+                                color: p.ink3,
+                              ),
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
                               widget.payload.titleOf(set),
                               style: TextStyle(
-                                fontSize: HwType.base,
-                                fontWeight: FontWeight.w700,
+                                fontSize: 15,
+                                height: 1.25,
+                                fontWeight: FontWeight.w800,
                                 color: p.ink,
                               ),
                             ),
-                          ),
-                          if (set.padGeometry.trim().isNotEmpty) ...[
-                            const SizedBox(width: HwSpace.s2),
-                            _geometryChip(p, set.padGeometry),
                           ],
-                        ],
-                      ),
-                      if (set.role.trim().isNotEmpty) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          _roleLabel(set.role),
-                          style: TextStyle(
-                            fontSize: HwType.eyebrow,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 0.3,
-                            color: p.copperInk,
-                          ),
                         ),
-                      ],
+                      ),
+                      const SizedBox(width: 8),
+                      _placedButton(p, i, placed),
                     ],
                   ),
-                ),
-              ],
-            ),
-            if (offView.isNotEmpty) ...[
-              const SizedBox(height: HwSpace.s2),
-              Text(
-                'On ${offView.first.view}, rotate to see',
-                style: TextStyle(
-                  fontSize: HwType.cap,
-                  fontWeight: FontWeight.w500,
-                  color: p.ink3,
-                ),
-              ),
-            ],
-            const SizedBox(height: HwSpace.s2),
-            if (sun != null) _padLine(p, sun),
-            if (moon != null) _padLine(p, moon),
-            if (PadGeometryInfo.of(set.padGeometry) case final geometry?) ...[
-              // The diagram sits WITH its sentence, not up beside the chip: the
-              // picture says how the pair relates and the sentence says why, and
-              // splitting them left the chip's one-word "reads" carrying the
-              // whole idea on its own.
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  PadGeometryDiagram(
-                    geometry: set.padGeometry,
-                    padColor: p.copperInk,
-                    bodyColor: p.ink3,
-                    linkColor: p.copper,
-                    captionColor: p.ink3,
-                    width: 72,
-                  ),
-                  const SizedBox(width: HwSpace.s2),
-                  Expanded(
-                    child: Text(
-                      geometry.intent,
+                  if (set.padGeometry.trim().isNotEmpty) ...[
+                    const SizedBox(height: HwSpace.s2),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: _geometryChip(p, set.padGeometry),
+                    ),
+                  ],
+                  if (offView.isNotEmpty) ...[
+                    const SizedBox(height: HwSpace.s2),
+                    Text(
+                      'On ${offView.first.view}, rotate to see',
                       style: TextStyle(
-                        fontSize: HwType.eyebrow,
-                        height: 1.5,
-                        fontStyle: FontStyle.italic,
+                        fontSize: HwType.cap,
+                        fontWeight: FontWeight.w500,
                         color: p.ink3,
                       ),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: HwSpace.s1),
-            ],
-            if (set.clinicalReasoning.trim().isNotEmpty) ...[
-              const SizedBox(height: HwSpace.s2),
-              Theme(
-                data: Theme.of(context)
-                    .copyWith(dividerColor: Colors.transparent),
-                child: ExpansionTile(
-                  initiallyExpanded: true,
-                  tilePadding: EdgeInsets.zero,
-                  childrenPadding: const EdgeInsets.only(bottom: HwSpace.s2),
-                  title: Text(
-                    'Why this placement',
-                    style: TextStyle(
-                      fontSize: HwType.cap,
-                      fontWeight: FontWeight.w700,
-                      color: p.copperInk,
-                    ),
-                  ),
-                  children: [
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        set.clinicalReasoning,
-                        style: TextStyle(
-                          fontSize: HwType.cap,
-                          height: 1.5,
-                          color: p.ink2,
+                  ],
+                  const SizedBox(height: HwSpace.s2),
+                  if (sun != null) _padLine(p, sun),
+                  if (moon != null) _padLine(p, moon),
+                  if (PadGeometryInfo.of(set.padGeometry)
+                      case final geometry?) ...[
+                    // The diagram sits WITH its sentence, not up beside the chip: the
+                    // picture says how the pair relates and the sentence says why, and
+                    // splitting them left the chip's one-word "reads" carrying the
+                    // whole idea on its own.
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        PadGeometryDiagram(
+                          geometry: set.padGeometry,
+                          padColor: p.copperInk,
+                          bodyColor: p.ink3,
+                          linkColor: p.copper,
+                          captionColor: p.ink3,
+                          width: 72,
                         ),
+                        const SizedBox(width: HwSpace.s2),
+                        Expanded(
+                          child: Text(
+                            geometry.intent,
+                            style: TextStyle(
+                              fontSize: HwType.eyebrow,
+                              height: 1.5,
+                              fontStyle: FontStyle.italic,
+                              color: p.ink3,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: HwSpace.s1),
+                  ],
+                  if (set.clinicalReasoning.trim().isNotEmpty) ...[
+                    const SizedBox(height: HwSpace.s2),
+                    Theme(
+                      data: Theme.of(context)
+                          .copyWith(dividerColor: Colors.transparent),
+                      child: ExpansionTile(
+                        initiallyExpanded: true,
+                        tilePadding: EdgeInsets.zero,
+                        childrenPadding:
+                            const EdgeInsets.only(bottom: HwSpace.s2),
+                        title: Text(
+                          'Why this placement',
+                          style: TextStyle(
+                            fontSize: HwType.cap,
+                            fontWeight: FontWeight.w700,
+                            color: p.copperInk,
+                          ),
+                        ),
+                        children: [
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              set.clinicalReasoning,
+                              style: TextStyle(
+                                fontSize: HwType.cap,
+                                height: 1.5,
+                                color: p.ink2,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// v6 `.v5p-placed`: ticks the step off the guided list.
+  Widget _placedButton(RefPalette p, int i, bool placed) {
+    return Semantics(
+      button: true,
+      toggled: placed,
+      label: 'Placed',
+      excludeSemantics: true,
+      child: HwPress(
+        scale: 0.94,
+        onTap: () => _togglePlaced(i),
+        child: AnimatedContainer(
+          duration: HwMotion.t2,
+          padding: const EdgeInsets.fromLTRB(6, 6, 11, 6),
+          decoration: BoxDecoration(
+            color: placed ? const Color(0x24C69E83) : p.card,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: placed ? const Color(0xFFC69E83) : p.cardline,
+              width: 1.5,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AnimatedContainer(
+                duration: HwMotion.t2,
+                width: 20,
+                height: 20,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: placed ? _copperGrad : null,
+                  border:
+                      placed ? null : Border.all(color: p.cardline, width: 1.5),
+                ),
+                child: placed
+                    ? const Icon(Icons.check_rounded,
+                        size: 12, color: Colors.white)
+                    : null,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                'Placed',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: placed ? p.copperInk : p.ink2,
                 ),
               ),
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -2001,7 +2626,8 @@ class _PadMapScreenState extends ConsumerState<PadMapScreen> {
               ),
             ),
             const SizedBox(width: 3),
-            Icon(Icons.info_outline, size: 13, color: p.mid.withValues(alpha: 0.7)),
+            Icon(Icons.info_outline,
+                size: 13, color: p.mid.withValues(alpha: 0.7)),
           ],
         ),
       ),
@@ -2268,4 +2894,33 @@ class _PadMapScreenState extends ConsumerState<PadMapScreen> {
       const SnackBar(content: Text('Save as preset is coming to this screen')),
     );
   }
+}
+
+/// The hero's copper rings (v6 `.v5p-hero-art`).
+class _HeroRings extends CustomPainter {
+  const _HeroRings();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final k = size.width / 160;
+    final c = Offset(120 * k, 40 * k);
+    for (final (r, a) in const [
+      (22.0, .55),
+      (42.0, .35),
+      (64.0, .22),
+      (88.0, .12),
+    ]) {
+      canvas.drawCircle(
+        c,
+        r * k,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2
+          ..color = const Color(0xFFC69E83).withValues(alpha: a),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _HeroRings oldDelegate) => false;
 }

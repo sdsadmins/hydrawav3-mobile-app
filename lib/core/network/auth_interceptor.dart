@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../constants/api_endpoints.dart';
 import '../storage/secure_storage.dart';
+import '../utils/dev_log.dart';
 import '../utils/extensions.dart';
 import 'dio_client.dart';
 
@@ -45,21 +46,20 @@ class AuthInterceptor extends Interceptor {
       } catch (e) {
         // Never let token attachment block the request — proceed unauthenticated
         // and let the normal 401 flow handle it.
-        print('🔵 AUTH INTERCEPTOR: token read failed, proceeding: $e');
+        devPrint('🔵 AUTH INTERCEPTOR: token read failed, proceeding: $e');
       }
     }
 
-    print('🔵 REQUEST: ${options.method} ${options.path}');
+    devPrint('🔵 REQUEST: ${options.method} ${options.path}');
     handler.next(options);
   }
 
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) async {
     // Helpful for diagnosing Samsung "spinner" reports: log status + body.
-    print('🔴 ERROR: ${err.requestOptions.method} ${err.requestOptions.path}');
-    print('🔴 STATUS: ${err.response?.statusCode}');
-    print('🔴 RESPONSE: ${err.response?.data}');
-    print('🔴 MESSAGE: ${err.message}');
+    // Debug builds only; never the response body (it can carry user data).
+    devPrint('🔴 ERROR: ${err.requestOptions.method} ${err.requestOptions.path} '
+        '→ ${err.response?.statusCode} ${err.message ?? ''}');
 
     // Only attempt a refresh+retry once per request. Retrying via
     // `djangoDio.fetch()` re-runs the whole interceptor chain, so a request
@@ -101,7 +101,7 @@ class AuthInterceptor extends Interceptor {
           await _ref.read(djangoDioProvider).fetch<dynamic>(err.requestOptions);
       handler.resolve(response);
     } on DioException catch (retryErr) {
-      print(
+      devPrint(
           'RETRY AFTER TOKEN REFRESH FAILED: ${retryErr.response?.statusCode}');
       handler.next(retryErr);
     }
@@ -144,12 +144,9 @@ class AuthInterceptor extends Interceptor {
           ),
         );
       } on DioException catch (e) {
-        print(
-            'REFRESH TOKEN FAILED WITH AUTH: ${e.response?.statusCode} - ${e.response?.data}');
+        devPrint('REFRESH TOKEN FAILED: ${e.response?.statusCode}');
         rethrow;
       }
-
-      print('REFRESH RESPONSE RAW: ${response.data}');
 
       final data = response.data as Map<String, dynamic>?;
       if (data == null) {
@@ -175,7 +172,7 @@ class AuthInterceptor extends Interceptor {
 
       if (newAccessToken == null || newAccessToken.isEmpty) {
         throw Exception(
-            'No access token in refresh response: ${data.keys.toList()}');
+            'No access token in refresh response');
       }
 
       final cleanAccessToken = newAccessToken.withoutBearerPrefix;
@@ -187,7 +184,7 @@ class AuthInterceptor extends Interceptor {
         refreshToken: cleanRefreshTokenResult ?? '',
       );
 
-      print('✅ TOKENS REFRESHED SUCCESSFULLY');
+      devPrint('✅ TOKENS REFRESHED SUCCESSFULLY');
 
       for (final completer in _refreshCompleters) {
         completer.complete();
@@ -196,7 +193,7 @@ class AuthInterceptor extends Interceptor {
 
       return true;
     } catch (e) {
-      print('❌ TOKEN REFRESH FAILED: $e');
+      devPrint('❌ TOKEN REFRESH FAILED');
       for (final completer in _refreshCompleters) {
         completer.completeError(e);
       }

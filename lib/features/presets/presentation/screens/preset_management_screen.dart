@@ -143,6 +143,7 @@ class _FilledSlot extends ConsumerWidget {
           HwIconButton(
             asset: HwIcons.x,
             size: 34,
+            semanticLabel: 'Close',
             onTap: () => _delete(context, ref),
           ),
         ],

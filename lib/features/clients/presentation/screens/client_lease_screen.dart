@@ -25,9 +25,11 @@ class ClientLeaseScreen extends ConsumerWidget {
                 .toUpperCase() ==
             'UNIVERSITY';
     final name = (title ?? '').trim();
-    final who = name.isEmpty ? (university ? 'the player' : 'the client') : name;
+    final who =
+        name.isEmpty ? (university ? 'the player' : 'the client') : name;
     // Tablet: centred 680px reading column (v6 `97-tablet`).
-    final side = HwTablet.sidePadding(context, column: HwTablet.read, phone: 16);
+    final side =
+        HwTablet.sidePadding(context, column: HwTablet.read, phone: 16);
 
     return Scaffold(
       backgroundColor: p.bg,

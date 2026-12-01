@@ -1262,6 +1262,7 @@ class _YearMonthDayPickerState extends State<_YearMonthDayPicker> {
         children: [
           if (_step > 0)
             IconButton(
+              tooltip: 'Back',
               icon: const Icon(Icons.arrow_back_rounded),
               color: ThemeConstants.textSecondary,
               onPressed: () => setState(() => _step--),

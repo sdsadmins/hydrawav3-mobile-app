@@ -719,10 +719,9 @@ class _SessionCoachCardState extends ConsumerState<SessionCoachCard> {
               : _BodyChipBox(
                   // phone: about 4½ rows, so the next row peeks and says "scroll"
                   maxHeight: HwTablet.of(context) ? 104 : 225,
-                  selectedKey:
-                      list.any(_isBodySelected) || _body != null
-                          ? _selectedBodyPartKey
-                          : null,
+                  selectedKey: list.any(_isBodySelected) || _body != null
+                      ? _selectedBodyPartKey
+                      : null,
                   child: Wrap(
                     spacing: 8,
                     runSpacing: 10,
@@ -946,7 +945,7 @@ class _SessionCoachCardState extends ConsumerState<SessionCoachCard> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      'Set ${idx + 1} · ${set.name}',
+                      setTitle(idx, set.name),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(

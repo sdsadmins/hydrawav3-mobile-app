@@ -644,17 +644,19 @@ class _UserGroupCard extends StatelessWidget {
     required this.onTap,
   });
 
-  /// Position name(s) for a player, resolved from the org's sport mappings.
-  /// Falls back to the clinic subline (age · gender) for non-players.
+  /// v6 row (`${pl.pos} · ${sportLabel(pl)}`): position name(s) then sport,
+  /// resolved from the org's sport mappings, for anyone who has them — not
+  /// only University orgs. Falls back to age · gender.
   String _subline(Client c) {
-    if (university) {
-      final names = [
-        for (final id in c.positions ?? const <String>[])
-          if ((positionNames[id] ?? '').trim().isNotEmpty) positionNames[id]!,
-      ];
-      if (names.isNotEmpty) return names.join(' · ');
-      return c.sport ?? 'Player';
+    final names = [
+      for (final id in c.positions ?? const <String>[])
+        if ((positionNames[id] ?? '').trim().isNotEmpty) positionNames[id]!,
+    ];
+    final sport = (c.sport ?? '').trim();
+    if (names.isNotEmpty || sport.isNotEmpty) {
+      return [...names, if (sport.isNotEmpty) sport].join(' · ');
     }
+    if (university) return 'Player';
     final bits = <String>[
       if (c.age != null) '${c.age} yrs',
       if ((c.gender ?? '').trim().isNotEmpty) c.gender!,
@@ -740,7 +742,12 @@ class _SearchField extends StatelessWidget {
               style: TextStyle(fontSize: 15, color: p.ink),
               decoration: InputDecoration(
                 isDense: true,
+                // The container draws the box; the theme's enabled/focused
+                // borders and fill would draw a second one inside it.
                 border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                filled: false,
                 hintText: hint,
                 hintStyle: TextStyle(fontSize: 15, color: p.ink3),
                 contentPadding: const EdgeInsets.symmetric(vertical: 10),

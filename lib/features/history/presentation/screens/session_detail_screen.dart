@@ -7,6 +7,8 @@ import '../../../../core/theme/hw_tokens.dart';
 import '../../../../core/theme/widgets/hw_primitives.dart';
 import '../../../clients/presentation/providers/client_providers.dart';
 import '../../../session_coach/data/coach_plan_store.dart';
+import '../../../devices/domain/device_model.dart';
+import '../../../devices/presentation/providers/wifi_devices_provider.dart';
 import '../../../session_coach/domain/session_coach_models.dart';
 import '../../data/history_repository.dart';
 import '../../domain/session_history_model.dart';
@@ -114,6 +116,13 @@ class _Detail extends ConsumerWidget {
                 _SessionCoachDetails(
                   run: session.sessionCoach!,
                   protocols: session.protocols,
+                  unitNames: {
+                    for (final d in ref.watch(wifiDevicesByOrgProvider)
+                            .valueOrNull ??
+                        const <DeviceInfo>[])
+                      if (d.name.trim().isNotEmpty)
+                        d.macAddress.trim().toUpperCase(): d.name.trim(),
+                  },
                 ),
                 const SizedBox(height: HwSpace.s2),
                 SizedBox(
@@ -230,9 +239,14 @@ class _SessionCoachDetails extends StatefulWidget {
   final SessionCoachRun run;
   final List<HistoryProtocol> protocols;
 
+  /// Registered unit names by MAC (upper case), so a set shows the unit's
+  /// name instead of its raw address.
+  final Map<String, String> unitNames;
+
   const _SessionCoachDetails({
     required this.run,
     required this.protocols,
+    this.unitNames = const {},
   });
 
   @override
@@ -265,7 +279,7 @@ class _SessionCoachDetailsState extends State<_SessionCoachDetails> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'Set ${index + 1} · ${set.name}',
+                  setTitle(index, set.name),
                   style: const TextStyle(
                     fontSize: HwType.sm,
                     fontWeight: FontWeight.w700,
@@ -273,8 +287,10 @@ class _SessionCoachDetailsState extends State<_SessionCoachDetails> {
                 ),
                 const SizedBox(height: 8),
                 _DetailRow('Protocol', set.protocolName),
-                _DetailRow('Protocol ID', set.protocolId),
-                _DetailRow('Device MAC', set.macAddress),
+                _DetailRow(
+                    'Device',
+                    widget.unitNames[set.macAddress.trim().toUpperCase()] ??
+                        'Hydrawav3 unit'),
                 if (set.startDelay != null)
                   _DetailRow('Start delay', '${set.startDelay}s'),
                 const SizedBox(height: 8),
