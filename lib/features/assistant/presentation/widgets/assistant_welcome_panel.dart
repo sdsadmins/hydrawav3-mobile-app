@@ -94,7 +94,8 @@ class AssistantWelcomePanel extends ConsumerWidget {
     final first = (user?.firstName?.trim().isNotEmpty ?? false)
         ? user!.firstName!.trim()
         : (user?.displayName ?? '').trim().split(' ').first;
-    final stats = ref.watch(hubStatsProvider).valueOrNull;
+    final statsAsync = ref.watch(hubStatsProvider);
+    final stats = statsAsync.valueOrNull;
     final prepData =
         university ? ref.watch(gamePrepProvider(null)).valueOrNull : null;
     // A team with no players on the roster yet reads as sessions today.
@@ -104,8 +105,15 @@ class AssistantWelcomePanel extends ConsumerWidget {
         : prepData;
     final units = watchHubUnitsReady(ref);
     final credits = ref.watch(tokenBalanceProvider);
-    final sessions = ref.watch(allSessionsProvider).valueOrNull;
-    final clients = ref.watch(clientListProvider).valueOrNull;
+    final sessionsAsync = ref.watch(allSessionsProvider);
+    final clientsAsync = ref.watch(clientListProvider);
+    final sessions = sessionsAsync.valueOrNull;
+    final clients = clientsAsync.valueOrNull;
+    // Still loading → hold the space instead of letting the rows (and the
+    // "sessions today" fact) pop in and push the page down a moment later.
+    final recentLoading = (sessions == null && sessionsAsync.isLoading) ||
+        (clients == null && clientsAsync.isLoading);
+    final factsLoading = stats == null && statsAsync.isLoading;
     final recent = (sessions == null || clients == null)
         ? const <(Client, SessionHistoryItem)>[]
         : _recent(sessions, clients);
@@ -215,7 +223,10 @@ class AssistantWelcomePanel extends ConsumerWidget {
                       color: p.ink,
                     ),
                   ),
-                  if (facts.isNotEmpty) ...[
+                  if (factsLoading) ...[
+                    const SizedBox(height: 6),
+                    _LoadingBar(color: p.cardline, widthFactor: .8),
+                  ] else if (facts.isNotEmpty) ...[
                     const SizedBox(height: 6),
                     Text.rich(
                       TextSpan(children: facts),
@@ -233,33 +244,62 @@ class AssistantWelcomePanel extends ConsumerWidget {
             )),
 
         // ── pick up where you left off ─────────────────────────────────────
-        if (recent.isNotEmpty) ...[
-          const SizedBox(height: 22),
-          const _Eyebrow('Pick up where you left off'),
-          for (final (c, s) in recent)
-            column(
-                HwTablet.read,
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: _PickUpRow(
-                    client: c,
-                    line: [
-                      if (s.protocols.isNotEmpty &&
-                          (s.protocols.first.protocol?.trim().isNotEmpty ??
-                              false))
-                        s.protocols.first.protocol!.trim(),
-                      _when(s.createdAt),
-                    ].where((x) => x.isNotEmpty).join(' · '),
-                    onTap: () {
-                      // Session Plan with this person already selected.
-                      ref.read(selectedClientProvider.notifier).state = c;
-                      ref.read(sessionClientModeProvider.notifier).state =
-                          ClientMode.client;
-                      go(RoutePaths.devices);
-                    },
+        // A placeholder row while it loads, and a smooth grow/shrink when the
+        // real rows (or nothing) arrive.
+        AnimatedSize(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+          alignment: Alignment.topCenter,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (recentLoading && recent.isEmpty) ...[
+                const SizedBox(height: 22),
+                const _Eyebrow('Pick up where you left off'),
+                column(
+                  HwTablet.read,
+                  Container(
+                    height: 58,
+                    margin: const EdgeInsets.only(bottom: 8),
+                    decoration: BoxDecoration(
+                      color: p.card,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: p.cardline),
+                    ),
                   ),
-                )),
-        ],
+                ),
+              ] else if (recent.isNotEmpty) ...[
+                const SizedBox(height: 22),
+                const _Eyebrow('Pick up where you left off'),
+                for (final (c, s) in recent)
+                  column(
+                      HwTablet.read,
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: _PickUpRow(
+                          client: c,
+                          line: [
+                            if (s.protocols.isNotEmpty &&
+                                (s.protocols.first.protocol
+                                        ?.trim()
+                                        .isNotEmpty ??
+                                    false))
+                              s.protocols.first.protocol!.trim(),
+                            _when(s.createdAt),
+                          ].where((x) => x.isNotEmpty).join(' · '),
+                          onTap: () {
+                            // Session Plan with this person already selected.
+                            ref.read(selectedClientProvider.notifier).state = c;
+                            ref.read(sessionClientModeProvider.notifier).state =
+                                ClientMode.client;
+                            go(RoutePaths.devices);
+                          },
+                        ),
+                      )),
+              ],
+            ],
+          ),
+        ),
 
         // ── what I can do ──────────────────────────────────────────────────
         const SizedBox(height: 18),
@@ -476,4 +516,27 @@ class _TileCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A soft grey bar the height of one line of text, shown while a fact loads.
+class _LoadingBar extends StatelessWidget {
+  final Color color;
+  final double widthFactor;
+  const _LoadingBar({required this.color, this.widthFactor = 1});
+
+  @override
+  Widget build(BuildContext context) => Align(
+        alignment: Alignment.centerLeft,
+        child: FractionallySizedBox(
+          widthFactor: widthFactor,
+          child: Container(
+            height: 14,
+            margin: const EdgeInsets.symmetric(vertical: 3.5),
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(7),
+            ),
+          ),
+        ),
+      );
 }

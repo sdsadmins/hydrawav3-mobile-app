@@ -186,24 +186,26 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
               path: RoutePaths.home,
               name: RouteNames.home,
-              builder: (c, s) => const HubScreen()),
+              pageBuilder: (c, s) => _tabPage(s, const HubScreen())),
           // The protocol catalogue keeps its route; the spec reaches it from
           // More → Protocol Library rather than from a nav tab.
           GoRoute(
               path: RoutePaths.protocols,
               name: RouteNames.protocols,
-              builder: (c, s) => const ProtocolListScreen()),
+              pageBuilder: (c, s) => _tabPage(s, const ProtocolListScreen())),
           GoRoute(
               path: RoutePaths.devices,
               name: RouteNames.devices,
-              builder: (c, s) => const DeviceListScreen()),
+              pageBuilder: (c, s) => _tabPage(s, const DeviceListScreen())),
           GoRoute(
               path: RoutePaths.assistant,
               name: RouteNames.assistant,
-              builder: (c, s) => AssistantScreen(
+              pageBuilder: (c, s) => _tabPage(
+                  s,
+                  AssistantScreen(
                     intent: s.uri.queryParameters['intent'],
                     goal: s.uri.queryParameters['goal'],
-                  )),
+                  ))),
           // The pad_protocols catalogue as dropdowns — the browsing counterpart
           // to the Assistant's chip flow. Both end on the same pad map.
           GoRoute(
@@ -217,18 +219,18 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
               path: RoutePaths.users,
               name: RouteNames.users,
-              builder: (c, s) => const UsersScreen()),
+              pageBuilder: (c, s) => _tabPage(s, const UsersScreen())),
           // Still routable on its own (deep links, "see all history" pushes);
           // the nav tab now opens the Users screen, whose History segment
           // renders this same list.
           GoRoute(
               path: RoutePaths.history,
               name: RouteNames.history,
-              builder: (c, s) => const HistoryListScreen()),
+              pageBuilder: (c, s) => _tabPage(s, const HistoryListScreen())),
           GoRoute(
               path: RoutePaths.settings,
               name: RouteNames.settings,
-              builder: (c, s) => const SettingsScreen()),
+              pageBuilder: (c, s) => _tabPage(s, const SettingsScreen())),
         ],
       ),
       GoRoute(
@@ -535,7 +537,9 @@ class _AppShell extends ConsumerWidget {
     // app-wide. This is the only listener — the old in-screen status banner was
     // removed when the reports list took over showing in-flight jobs.
     ref.listen<List<AiReportJob>>(aiReportGenerationProvider, (prev, next) {
-      final seen = {for (final j in prev ?? const <AiReportJob>[]) j.id: j.phase};
+      final seen = {
+        for (final j in prev ?? const <AiReportJob>[]) j.id: j.phase
+      };
       for (final job in next) {
         if (seen[job.id] == job.phase) continue; // unchanged
         if (job.phase == AiReportPhase.done) {
@@ -617,6 +621,24 @@ class _AppShell extends ConsumerWidget {
   }
 }
 
+/// Screens swapped in by the bottom nav (and `go` links between them) fade
+/// in quickly instead of using the platform's "open a new page" slide. On iOS
+/// that slide always came from the right, so tapping a tab to the LEFT moved
+/// the screen the wrong way. Pages opened FROM a tab (push) keep the normal
+/// slide and the iOS back-swipe. v6 also fades between screens.
+CustomTransitionPage<void> _tabPage(GoRouterState state, Widget child) =>
+    CustomTransitionPage<void>(
+      key: state.pageKey,
+      child: child,
+      transitionDuration: const Duration(milliseconds: 200),
+      reverseTransitionDuration: const Duration(milliseconds: 200),
+      transitionsBuilder: (context, animation, secondaryAnimation, child) =>
+          FadeTransition(
+        opacity: CurveTween(curve: Curves.easeOut).animate(animation),
+        child: child,
+      ),
+    );
+
 /// `#1B2830` — styles.css:297. Not a theme token: the spec fixes the nav to
 /// brand navy in both light and dark for a high-contrast footer.
 const Color _navBg = Color(0xFF1B2830);
@@ -693,8 +715,7 @@ class _NavTab extends StatelessWidget {
                               horizontal: 6, vertical: 2),
                           decoration: BoxDecoration(
                             color: RefPalette.light.low,
-                            borderRadius:
-                                BorderRadius.circular(HwRadius.pill),
+                            borderRadius: BorderRadius.circular(HwRadius.pill),
                             border: Border.all(color: _navBg, width: 2),
                           ),
                           constraints: const BoxConstraints(
