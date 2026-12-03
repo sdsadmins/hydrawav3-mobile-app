@@ -119,8 +119,14 @@ class _SessionCoachCardState extends ConsumerState<SessionCoachCard> {
   bool _applying = false;
   List<GlobalKey> _setKeys = const [];
 
+  /// "Mirror": show each set on both sides of the body, as the website's
+  /// Session Coach Mirror previews it (the admin saves one side only).
+  /// Display only — units, protocols and timing are the same either way.
+  bool _mirror = false;
+
   void _reset() {
     setState(() {
+      _mirror = false;
       _step = 0;
       _body = null;
       _goal = null;
@@ -650,6 +656,7 @@ class _SessionCoachCardState extends ConsumerState<SessionCoachCard> {
                     _goal = null;
                     _loadedPlan = null;
                     _setIndex = 0;
+                    _mirror = false;
                     _deviceBySet.clear();
                     _protocolBySet.clear();
                   });
@@ -744,6 +751,7 @@ class _SessionCoachCardState extends ConsumerState<SessionCoachCard> {
                                 _body = b;
                                 _goal = null;
                                 _setIndex = 0;
+                                _mirror = false;
                                 _deviceBySet.clear();
                                 _protocolBySet.clear();
                                 _gapBySet.clear();
@@ -894,7 +902,10 @@ class _SessionCoachCardState extends ConsumerState<SessionCoachCard> {
     final coach = _coachFor(coaches.valueOrNull ?? const [], goal);
     if (coach == null) return _loading(p);
     _shownCoach = coach;
-    final sets = coach.setsFor(goal);
+    final savedSets = coach.setsFor(goal);
+    final canMirror =
+        savedSets.any((s) => s.muscles.any((m) => m.bodySide != null));
+    final sets = mirroredSets(savedSets, mirror: _mirror && canMirror);
     final idx = _setIndex.clamp(0, sets.length - 1);
     final set = sets[idx];
     final tablet = HwTablet.of(context);
@@ -927,6 +938,15 @@ class _SessionCoachCardState extends ConsumerState<SessionCoachCard> {
                       ),
                     ),
                   )),
+          if (canMirror)
+            Positioned(
+              left: 10,
+              top: 10,
+              child: _MirrorToggle(
+                on: _mirror,
+                onChanged: (v) => setState(() => _mirror = v),
+              ),
+            ),
           Positioned(
             left: 10,
             right: 10,
@@ -1574,6 +1594,60 @@ class _SessionCoachCardState extends ConsumerState<SessionCoachCard> {
           ],
         ),
       );
+}
+
+/// "☐ Mirror" on the 3D body: same dark glass as the Expand button beside it.
+class _MirrorToggle extends StatelessWidget {
+  final bool on;
+  final ValueChanged<bool> onChanged;
+  const _MirrorToggle({required this.on, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      toggled: on,
+      label: 'Mirror to both sides',
+      excludeSemantics: true,
+      child: Material(
+        color: const Color.fromRGBO(26, 26, 26, .6),
+        borderRadius: BorderRadius.circular(13),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(13),
+          onTap: () => onChanged(!on),
+          child: Container(
+            height: 42,
+            padding: const EdgeInsets.only(left: 10, right: 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(13),
+              border:
+                  Border.all(color: const Color.fromRGBO(255, 255, 255, .24)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  on
+                      ? Icons.check_box_rounded
+                      : Icons.check_box_outline_blank_rounded,
+                  size: 20,
+                  color: Colors.white,
+                ),
+                const SizedBox(width: 6),
+                const Text(
+                  'Mirror',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 // ── pieces ──────────────────────────────────────────────────────────────────

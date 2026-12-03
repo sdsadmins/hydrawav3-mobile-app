@@ -1,30 +1,38 @@
 /* Muscle name -> Z-Anatomy mesh names: the website's lib/zAnatomyMapping.ts
- * (Hydrawav3-ai, 2026-10-30), compiled to plain JS unchanged, so the app
- * lights the same muscles the admin sees in the Session Coach editor.
+ * (Hydrawav3-ai dev, 2026-12-03), compiled to plain JS unchanged (esbuild), so
+ * the app lights the same muscles the admin sees in the Session Coach editor.
  * Re-copy it when the website's mapping changes.
- * highlightMuscles([{name, color}]) lights each set muscle; [] clears it. */
+ *
+ * highlightMuscles([{name, color, meshes?}]) lights each set muscle; [] clears
+ * it. `meshes` is the exact Z-Anatomy node list the API links to the muscle
+ * (`meshMuscleName`, e.g. "Extensor digitorum.l"); like the website, it wins
+ * over the name, which is only the fallback for muscles without a link. */
 (function () {
-var exports = {};
 "use strict";
-/**
- * Maps our muscle database names → Z-Anatomy mesh names in the GLB model.
- *
- * Z-Anatomy naming convention:
- *   - ".l" suffix = left side, ".r" suffix = right side
- *   - Full Terminologia Anatomica names (e.g., "Gluteus maximus muscle.l")
- *   - Multi-part muscles have separate meshes (e.g., 3 deltoid parts, 3 trapezius parts)
- *
- * Our database names:
- *   - "Gluteus Maximus" → both sides
- *   - "Left Gluteus Maximus" → left only
- *   - "Right Gluteus Maximus" → right only
- */
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.getZAnatomyMeshNames = getZAnatomyMeshNames;
-exports.getHighlightMeshNames = getHighlightMeshNames;
-// Core mapping: our names → Z-Anatomy mesh name stems
-// The stem is the mesh name WITHOUT the .l/.r suffix
-const MAPPING = {
+var __hwZMap = (() => {
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+  var zAnatomyMapping_exports = {};
+  __export(zAnatomyMapping_exports, {
+    getHighlightMeshNames: () => getHighlightMeshNames,
+    getZAnatomyMeshNames: () => getZAnatomyMeshNames
+  });
+  const MAPPING = {
     // === HIP / PELVIS ===
     "psoas major": { both: ["Psoas major"] },
     "left psoas major": { left: ["Psoas major"] },
@@ -61,15 +69,17 @@ const MAPPING = {
     piriformis: { both: ["Piriformis muscle"] },
     "left piriformis": { left: ["Piriformis muscle"] },
     "right piriformis": { right: ["Piriformis muscle"] },
-    "tensor fasciae latae": { both: ["Iliotibial tract"] },
-    "left tensor fasciae latae": { left: ["Iliotibial tract"] },
-    "right tensor fasciae latae": { right: ["Iliotibial tract"] },
-    "tensor fasciae latae/iliotibial band": { both: ["Iliotibial tract"] },
-    "left tensor fasciae latae/iliotibial band": { left: ["Iliotibial tract"] },
-    "right tensor fasciae latae/iliotibial band": { right: ["Iliotibial tract"] },
-    tfl: { both: ["Iliotibial tract"] },
-    "left tfl": { left: ["Iliotibial tract"] },
-    "right tfl": { right: ["Iliotibial tract"] },
+    // TFL mesh added to the model 2026-11-04 (Hydrawav3-muscles-with-TFL export); before that the IT band stood in for it.
+    "tensor fasciae latae": { both: ["Tensor fasciae latae"] },
+    "tensor fascia lata": { both: ["Tensor fasciae latae"] },
+    "left tensor fasciae latae": { left: ["Tensor fasciae latae"] },
+    "right tensor fasciae latae": { right: ["Tensor fasciae latae"] },
+    "tensor fasciae latae/iliotibial band": { both: ["Tensor fasciae latae", "Iliotibial tract"] },
+    "left tensor fasciae latae/iliotibial band": { left: ["Tensor fasciae latae", "Iliotibial tract"] },
+    "right tensor fasciae latae/iliotibial band": { right: ["Tensor fasciae latae", "Iliotibial tract"] },
+    tfl: { both: ["Tensor fasciae latae"] },
+    "left tfl": { left: ["Tensor fasciae latae"] },
+    "right tfl": { right: ["Tensor fasciae latae"] },
     "it band": { both: ["Iliotibial tract"] },
     "left it band": { left: ["Iliotibial tract"] },
     "right it band": { right: ["Iliotibial tract"] },
@@ -77,10 +87,10 @@ const MAPPING = {
     "left iliotibial band": { left: ["Iliotibial tract"] },
     "right iliotibial band": { right: ["Iliotibial tract"] },
     "hip adductors": {
-        both: ["Adductor longus", "Adductor brevis", "Adductor magnus"],
+      both: ["Adductor longus", "Adductor brevis", "Adductor magnus"]
     },
     adductors: {
-        both: ["Adductor longus", "Adductor brevis", "Adductor magnus"],
+      both: ["Adductor longus", "Adductor brevis", "Adductor magnus"]
     },
     "adductor longus": { both: ["Adductor longus"] },
     "left adductor longus": { left: ["Adductor longus"] },
@@ -109,55 +119,55 @@ const MAPPING = {
     "left vmo": { left: ["Vastus medialis muscle"] },
     "right vmo": { right: ["Vastus medialis muscle"] },
     quadriceps: {
-        both: [
-            "Rectus femoris muscle",
-            "Vastus lateralis muscle",
-            "Vastus medialis muscle",
-            "Vastus intermedius muscle",
-        ],
+      both: [
+        "Rectus femoris muscle",
+        "Vastus lateralis muscle",
+        "Vastus medialis muscle",
+        "Vastus intermedius muscle"
+      ]
     },
     "left quadriceps": {
-        left: [
-            "Rectus femoris muscle",
-            "Vastus lateralis muscle",
-            "Vastus medialis muscle",
-            "Vastus intermedius muscle",
-        ],
+      left: [
+        "Rectus femoris muscle",
+        "Vastus lateralis muscle",
+        "Vastus medialis muscle",
+        "Vastus intermedius muscle"
+      ]
     },
     "right quadriceps": {
-        right: [
-            "Rectus femoris muscle",
-            "Vastus lateralis muscle",
-            "Vastus medialis muscle",
-            "Vastus intermedius muscle",
-        ],
+      right: [
+        "Rectus femoris muscle",
+        "Vastus lateralis muscle",
+        "Vastus medialis muscle",
+        "Vastus intermedius muscle"
+      ]
     },
     hamstrings: {
-        both: [
-            "Long head of biceps femoris",
-            "Short head of biceps femoris",
-            "Semitendinosus muscle",
-            "Semimembranosus muscle",
-        ],
+      both: [
+        "Long head of biceps femoris",
+        "Short head of biceps femoris",
+        "Semitendinosus muscle",
+        "Semimembranosus muscle"
+      ]
     },
     "left hamstrings": {
-        left: [
-            "Long head of biceps femoris",
-            "Short head of biceps femoris",
-            "Semitendinosus muscle",
-            "Semimembranosus muscle",
-        ],
+      left: [
+        "Long head of biceps femoris",
+        "Short head of biceps femoris",
+        "Semitendinosus muscle",
+        "Semimembranosus muscle"
+      ]
     },
     "right hamstrings": {
-        right: [
-            "Long head of biceps femoris",
-            "Short head of biceps femoris",
-            "Semitendinosus muscle",
-            "Semimembranosus muscle",
-        ],
+      right: [
+        "Long head of biceps femoris",
+        "Short head of biceps femoris",
+        "Semitendinosus muscle",
+        "Semimembranosus muscle"
+      ]
     },
     "biceps femoris": {
-        both: ["Long head of biceps femoris", "Short head of biceps femoris"],
+      both: ["Long head of biceps femoris", "Short head of biceps femoris"]
     },
     "left biceps femoris": { left: ["Long head of biceps femoris", "Short head of biceps femoris"] },
     "right biceps femoris": { right: ["Long head of biceps femoris", "Short head of biceps femoris"] },
@@ -175,29 +185,29 @@ const MAPPING = {
     "right gracilis": { right: ["Gracilis muscle"] },
     // === LOWER LEG ===
     gastrocnemius: {
-        both: ["Lateral head of gastrocnemius", "Medial head of gastrocnemius"],
+      both: ["Lateral head of gastrocnemius", "Medial head of gastrocnemius"]
     },
     soleus: { both: ["Soleus muscle"] },
     calves: {
-        both: [
-            "Lateral head of gastrocnemius",
-            "Medial head of gastrocnemius",
-            "Soleus muscle",
-        ],
+      both: [
+        "Lateral head of gastrocnemius",
+        "Medial head of gastrocnemius",
+        "Soleus muscle"
+      ]
     },
     "left calves": {
-        left: [
-            "Lateral head of gastrocnemius",
-            "Medial head of gastrocnemius",
-            "Soleus muscle",
-        ],
+      left: [
+        "Lateral head of gastrocnemius",
+        "Medial head of gastrocnemius",
+        "Soleus muscle"
+      ]
     },
     "right calves": {
-        right: [
-            "Lateral head of gastrocnemius",
-            "Medial head of gastrocnemius",
-            "Soleus muscle",
-        ],
+      right: [
+        "Lateral head of gastrocnemius",
+        "Medial head of gastrocnemius",
+        "Soleus muscle"
+      ]
     },
     "left gastrocnemius": { left: ["Lateral head of gastrocnemius", "Medial head of gastrocnemius"] },
     "right gastrocnemius": { right: ["Lateral head of gastrocnemius", "Medial head of gastrocnemius"] },
@@ -210,85 +220,85 @@ const MAPPING = {
     plantaris: { both: ["Plantaris muscle"] },
     // === SPINE / BACK ===
     "erector spinae": {
-        both: [
-            "Iliocostalis lumborum muscle",
-            "Iliocostalis thoracis muscle",
-            "Longissimus thoracis muscle",
-            "Spinalis thoracis muscle",
-        ],
+      both: [
+        "Iliocostalis lumborum muscle",
+        "Iliocostalis thoracis muscle",
+        "Longissimus thoracis muscle",
+        "Spinalis thoracis muscle"
+      ]
     },
     "left erector spinae": {
-        left: [
-            "Iliocostalis lumborum muscle",
-            "Iliocostalis thoracis muscle",
-            "Longissimus thoracis muscle",
-            "Spinalis thoracis muscle",
-        ],
+      left: [
+        "Iliocostalis lumborum muscle",
+        "Iliocostalis thoracis muscle",
+        "Longissimus thoracis muscle",
+        "Spinalis thoracis muscle"
+      ]
     },
     "right erector spinae": {
-        right: [
-            "Iliocostalis lumborum muscle",
-            "Iliocostalis thoracis muscle",
-            "Longissimus thoracis muscle",
-            "Spinalis thoracis muscle",
-        ],
+      right: [
+        "Iliocostalis lumborum muscle",
+        "Iliocostalis thoracis muscle",
+        "Longissimus thoracis muscle",
+        "Spinalis thoracis muscle"
+      ]
     },
     multifidus: {
-        both: [
-            "Multifidus lumborum muscle",
-            "Multifidus thoracis muscle",
-            "Multifidus colli muscle",
-        ],
+      both: [
+        "Multifidus lumborum muscle",
+        "Multifidus thoracis muscle",
+        "Multifidus colli muscle"
+      ]
     },
     "quadratus lumborum": { both: ["Quadratus lumborum muscle"] },
     "left quadratus lumborum": { left: ["Quadratus lumborum muscle"] },
     "right quadratus lumborum": { right: ["Quadratus lumborum muscle"] },
     "latissimus dorsi": { both: ["Latissimus dorsi muscle"] },
     "thoracolumbar fascia": {
-        both: [
-            "Latissimus dorsi muscle",
-            "Iliocostalis lumborum muscle",
-        ],
+      both: [
+        "Latissimus dorsi muscle",
+        "Iliocostalis lumborum muscle"
+      ]
     },
     // === UPPER BACK / NECK ===
     "upper trapezius": { both: ["Descending part of trapezius muscle"] },
     trapezius: {
-        both: [
-            "Descending part of trapezius muscle",
-            "Transverse part of trapezius muscle",
-            "Ascending part of trapezius muscle",
-        ],
+      both: [
+        "Descending part of trapezius muscle",
+        "Transverse part of trapezius muscle",
+        "Ascending part of trapezius muscle"
+      ]
     },
     "middle trapezius": { both: ["Transverse part of trapezius muscle"] },
     // Region-level admin names (no single muscle): highlight the muscle group of that area.
     "mid back": {
-        both: [
-            "Transverse part of trapezius muscle",
-            "Rhomboid major muscle",
-            "Rhomboid minor muscle",
-            "Iliocostalis thoracis muscle",
-            "Longissimus thoracis muscle",
-            "Spinalis thoracis muscle",
-        ],
+      both: [
+        "Transverse part of trapezius muscle",
+        "Rhomboid major muscle",
+        "Rhomboid minor muscle",
+        "Iliocostalis thoracis muscle",
+        "Longissimus thoracis muscle",
+        "Spinalis thoracis muscle"
+      ]
     },
     "middle back": {
-        both: [
-            "Transverse part of trapezius muscle",
-            "Rhomboid major muscle",
-            "Rhomboid minor muscle",
-            "Iliocostalis thoracis muscle",
-            "Longissimus thoracis muscle",
-            "Spinalis thoracis muscle",
-        ],
+      both: [
+        "Transverse part of trapezius muscle",
+        "Rhomboid major muscle",
+        "Rhomboid minor muscle",
+        "Iliocostalis thoracis muscle",
+        "Longissimus thoracis muscle",
+        "Spinalis thoracis muscle"
+      ]
     },
     "lower back": {
-        both: ["Iliocostalis lumborum muscle", "Multifidus lumborum muscle", "Quadratus lumborum muscle"],
+      both: ["Iliocostalis lumborum muscle", "Multifidus lumborum muscle", "Quadratus lumborum muscle"]
     },
     "low back": {
-        both: ["Iliocostalis lumborum muscle", "Multifidus lumborum muscle", "Quadratus lumborum muscle"],
+      both: ["Iliocostalis lumborum muscle", "Multifidus lumborum muscle", "Quadratus lumborum muscle"]
     },
     "upper back": {
-        both: ["Descending part of trapezius muscle", "Rhomboid major muscle", "Rhomboid minor muscle", "Levator scapulae"],
+      both: ["Descending part of trapezius muscle", "Rhomboid major muscle", "Rhomboid minor muscle", "Levator scapulae"]
     },
     "lower trapezius": { both: ["Ascending part of trapezius muscle"] },
     rhomboids: { both: ["Rhomboid major muscle", "Rhomboid minor muscle"] },
@@ -296,77 +306,77 @@ const MAPPING = {
     sternocleidomastoid: { both: ["Sternocleidomastoid muscle"] },
     scm: { both: ["Sternocleidomastoid muscle"] },
     scalenes: {
-        both: [
-            "Scalenus anterior muscle",
-            "Scalenus medius muscle",
-            "Scalenus posterior muscle",
-        ],
+      both: [
+        "Scalenus anterior muscle",
+        "Scalenus medius muscle",
+        "Scalenus posterior muscle"
+      ]
     },
     "deep neck flexors": {
-        both: [
-            "Sternocleidomastoid muscle",
-            "Scalenus anterior muscle",
-            "Scalenus medius muscle",
-        ],
+      both: [
+        "Sternocleidomastoid muscle",
+        "Scalenus anterior muscle",
+        "Scalenus medius muscle"
+      ]
     },
     "deep cervical flexors": {
-        both: [
-            "Sternocleidomastoid muscle",
-            "Scalenus anterior muscle",
-            "Scalenus medius muscle",
-        ],
+      both: [
+        "Sternocleidomastoid muscle",
+        "Scalenus anterior muscle",
+        "Scalenus medius muscle"
+      ]
     },
     "longus colli": {
-        both: [
-            "Sternocleidomastoid muscle",
-            "Scalenus anterior muscle",
-            "Scalenus medius muscle",
-        ],
+      both: [
+        "Sternocleidomastoid muscle",
+        "Scalenus anterior muscle",
+        "Scalenus medius muscle"
+      ]
     },
     suboccipitals: {
-        both: [
-            "Rectus posterior major capitis muscle",
-            "Rectus posterior minor capitis muscle",
-            "Obliquus superior capitis muscle",
-            "Obliquus inferior capitis muscle",
-        ],
+      both: [
+        "Rectus posterior major capitis muscle",
+        "Rectus posterior minor capitis muscle",
+        "Obliquus superior capitis muscle",
+        "Obliquus inferior capitis muscle"
+      ]
     },
     // === SHOULDER ===
     deltoids: {
-        both: [
-            "Acromial part of deltoid muscle",
-            "Clavicular part of deltoid muscle",
-            "Scapular spinal part of deltoid muscle",
-        ],
+      both: [
+        "Acromial part of deltoid muscle",
+        "Clavicular part of deltoid muscle",
+        "Scapular spinal part of deltoid muscle"
+      ]
     },
     deltoid: {
-        both: [
-            "Acromial part of deltoid muscle",
-            "Clavicular part of deltoid muscle",
-            "Scapular spinal part of deltoid muscle",
-        ],
+      both: [
+        "Acromial part of deltoid muscle",
+        "Clavicular part of deltoid muscle",
+        "Scapular spinal part of deltoid muscle"
+      ]
     },
     "left deltoid": {
-        left: [
-            "Acromial part of deltoid muscle",
-            "Clavicular part of deltoid muscle",
-            "Scapular spinal part of deltoid muscle",
-        ],
+      left: [
+        "Acromial part of deltoid muscle",
+        "Clavicular part of deltoid muscle",
+        "Scapular spinal part of deltoid muscle"
+      ]
     },
     "right deltoid": {
-        right: [
-            "Acromial part of deltoid muscle",
-            "Clavicular part of deltoid muscle",
-            "Scapular spinal part of deltoid muscle",
-        ],
+      right: [
+        "Acromial part of deltoid muscle",
+        "Clavicular part of deltoid muscle",
+        "Scapular spinal part of deltoid muscle"
+      ]
     },
     "rotator cuff": {
-        both: [
-            "Supraspinatus muscle",
-            "Infraspinatus muscle",
-            "Teres minor muscle",
-            "Subscapularis muscle",
-        ],
+      both: [
+        "Supraspinatus muscle",
+        "Infraspinatus muscle",
+        "Teres minor muscle",
+        "Subscapularis muscle"
+      ]
     },
     subscapularis: { both: ["Subscapularis muscle"] },
     infraspinatus: { both: ["Infraspinatus muscle"] },
@@ -378,10 +388,10 @@ const MAPPING = {
     // Side words ("Left Triceps Brachii", "Arm - Upper - Back - Right ...") are handled by the lookup,
     // so only the base names are needed here.
     "triceps brachii": {
-        both: ["Long head of triceps brachii", "Lateral head of triceps brachii", "Medial head of triceps brachii"],
+      both: ["Long head of triceps brachii", "Lateral head of triceps brachii", "Medial head of triceps brachii"]
     },
     triceps: {
-        both: ["Long head of triceps brachii", "Lateral head of triceps brachii", "Medial head of triceps brachii"],
+      both: ["Long head of triceps brachii", "Lateral head of triceps brachii", "Medial head of triceps brachii"]
     },
     "biceps brachii": { both: ["Long head of biceps brachii", "Short head of biceps brachii"] },
     biceps: { both: ["Long head of biceps brachii", "Short head of biceps brachii"] },
@@ -402,58 +412,58 @@ const MAPPING = {
     "extensor carpi ulnaris": { both: ["Humeral head of extensor carpi ulnaris", "Ulnar head of extensor carpi ulnaris"] },
     "extensor digitorum": { both: ["Extensor digitorum"] },
     "flexor digitorum superficialis": {
-        both: ["Humero-ulnar head of flexor digitorum superficialis", "Radial head of flexor digitorum superficialis"],
+      both: ["Humero-ulnar head of flexor digitorum superficialis", "Radial head of flexor digitorum superficialis"]
     },
     "flexor digitorum profundus": { both: ["Flexor digitorum profundus"] },
     "flexor pollicis longus": { both: ["Flexor pollicis longus"] },
     "wrist flexors": {
-        both: ["Flexor carpi radialis", "Humeral head of flexor carpi ulnaris", "Ulnar head of flexor carpi ulnaris", "Palmaris longus muscle"],
+      both: ["Flexor carpi radialis", "Humeral head of flexor carpi ulnaris", "Ulnar head of flexor carpi ulnaris", "Palmaris longus muscle"]
     },
     "wrist extensors": {
-        both: [
-            "Extensor carpi radialis longus",
-            "Extensor carpi radialis brevis",
-            "Humeral head of extensor carpi ulnaris",
-            "Ulnar head of extensor carpi ulnaris",
-        ],
+      both: [
+        "Extensor carpi radialis longus",
+        "Extensor carpi radialis brevis",
+        "Humeral head of extensor carpi ulnaris",
+        "Ulnar head of extensor carpi ulnaris"
+      ]
     },
     // === HAND / WRIST ===
     thenar: {
-        both: [
-            "Abductor pollicis brevis",
-            "Superficial head of flexor pollicis brevis",
-            "Deep head of flexor pollicis brevis",
-            "Opponens pollicis muscle",
-        ],
+      both: [
+        "Abductor pollicis brevis",
+        "Superficial head of flexor pollicis brevis",
+        "Deep head of flexor pollicis brevis",
+        "Opponens pollicis muscle"
+      ]
     },
     hypothenar: {
-        both: ["Abductor digiti minimi of hand", "Flexor digiti minimi of hand", "Opponens digiti minimi muscle of hand"],
+      both: ["Abductor digiti minimi of hand", "Flexor digiti minimi of hand", "Opponens digiti minimi muscle of hand"]
     },
     "hand abductor digiti minimi": { both: ["Abductor digiti minimi of hand"] },
     "hand flexor digiti minimi": { both: ["Flexor digiti minimi of hand"] },
     palm: {
-        both: [
-            "Abductor pollicis brevis",
-            "Superficial head of flexor pollicis brevis",
-            "Deep head of flexor pollicis brevis",
-            "Opponens pollicis muscle",
-            "Abductor digiti minimi of hand",
-            "Flexor digiti minimi of hand",
-            "Opponens digiti minimi muscle of hand",
-            "Lumbrical muscles of hand",
-        ],
+      both: [
+        "Abductor pollicis brevis",
+        "Superficial head of flexor pollicis brevis",
+        "Deep head of flexor pollicis brevis",
+        "Opponens pollicis muscle",
+        "Abductor digiti minimi of hand",
+        "Flexor digiti minimi of hand",
+        "Opponens digiti minimi muscle of hand",
+        "Lumbrical muscles of hand"
+      ]
     },
     "hand palm": {
-        both: [
-            "Abductor pollicis brevis",
-            "Superficial head of flexor pollicis brevis",
-            "Deep head of flexor pollicis brevis",
-            "Opponens pollicis muscle",
-            "Abductor digiti minimi of hand",
-            "Flexor digiti minimi of hand",
-            "Opponens digiti minimi muscle of hand",
-            "Lumbrical muscles of hand",
-        ],
+      both: [
+        "Abductor pollicis brevis",
+        "Superficial head of flexor pollicis brevis",
+        "Deep head of flexor pollicis brevis",
+        "Opponens pollicis muscle",
+        "Abductor digiti minimi of hand",
+        "Flexor digiti minimi of hand",
+        "Opponens digiti minimi muscle of hand",
+        "Lumbrical muscles of hand"
+      ]
     },
     "hand dorsal": { both: ["Dorsal interossei muscles of hand"] },
     "dorsal interossei": { both: ["Dorsal interossei muscles of hand"] },
@@ -476,6 +486,27 @@ const MAPPING = {
     "extensor retinaculum": { both: ["Extensor digitorum", "Extensor carpi radialis brevis"] },
     // Abbreviations used in admin data
     ecrl: { both: ["Extensor carpi radialis longus"] },
+    // Admin "Elbow"/"Wrist" entries name the pad site, not a muscle: lateral elbow = ECRL + brachioradialis, medial elbow = FCU + pronator teres.
+    "lateral elbow": { both: ["Extensor carpi radialis longus", "Brachioradialis muscle"] },
+    "medial elbow": { both: ["Humeral head of flexor carpi ulnaris", "Ulnar head of flexor carpi ulnaris", "Superficial head of pronator teres", "Deep head of pronator teres"] },
+    forearm: {
+      both: [
+        "Flexor carpi radialis",
+        "Humeral head of flexor carpi ulnaris",
+        "Ulnar head of flexor carpi ulnaris",
+        "Palmaris longus muscle",
+        "Extensor carpi radialis longus",
+        "Extensor carpi radialis brevis",
+        "Extensor digitorum",
+        "Humeral head of extensor carpi ulnaris",
+        "Ulnar head of extensor carpi ulnaris",
+        "Brachioradialis muscle"
+      ]
+    },
+    // No palmar aponeurosis mesh; palmaris longus inserts into it and the thenar/hypothenar bellies sit on it.
+    "palmar fascia": { both: ["Palmaris longus muscle", "Abductor pollicis brevis", "Abductor digiti minimi of hand"] },
+    "palmar aponeurosis": { both: ["Palmaris longus muscle", "Abductor pollicis brevis", "Abductor digiti minimi of hand"] },
+    "adductor pollicis": { both: ["Oblique head of adductor pollicis", "Transverse head of adductor pollicis"] },
     ecrb: { both: ["Extensor carpi radialis brevis"] },
     ecu: { both: ["Humeral head of extensor carpi ulnaris", "Ulnar head of extensor carpi ulnaris"] },
     fcu: { both: ["Humeral head of flexor carpi ulnaris", "Ulnar head of flexor carpi ulnaris"] },
@@ -521,7 +552,26 @@ const MAPPING = {
     // No plantar fascia mesh; flexor digitorum brevis sits directly on it.
     "plantar fascia": { both: ["Flexor digitorum brevis", "Abductor hallucis"] },
     plantar: { both: ["Flexor digitorum brevis", "Abductor hallucis"] },
+    "fibularis tertius": { both: ["Fibularis tertius muscle"] },
+    "peroneus tertius": { both: ["Fibularis tertius muscle"] },
+    "quadratus plantae": { both: ["Quadratus plantae muscle"] },
+    "flexor digiti minimi brevis": { both: ["Flexor digiti minimi of foot"] },
+    "foot flexor digiti minimi": { both: ["Flexor digiti minimi of foot"] },
+    "opponens digiti minimi": { both: ["(Opponens digiti minimi muscle of foot)"] },
+    "foot opponens digiti minimi": { both: ["(Opponens digiti minimi muscle of foot)"] },
+    "plantar interossei": { both: ["Plantar interossei muscles"] },
+    "foot plantar interossei": { both: ["Plantar interossei muscles"] },
+    "foot interossei": { both: ["Dorsal interossei muscles of foot", "Plantar interossei muscles"] },
+    "extensor digitorum longus tendon": { both: ["Tendon of extensor digitorum longus"] },
+    "superficial transverse metatarsal ligament": { both: ["Superficial transverse metatarsal ligament"] },
+    "transverse metatarsal ligament": { both: ["Superficial transverse metatarsal ligament"] },
     popliteus: { both: ["Popliteus muscle"] },
+    knees: { both: ["Popliteus muscle", "Vastus medialis muscle", "Vastus lateralis muscle"] },
+    calf: { both: ["Lateral head of gastrocnemius", "Medial head of gastrocnemius", "Soleus muscle"] },
+    calve: { both: ["Lateral head of gastrocnemius", "Medial head of gastrocnemius", "Soleus muscle"] },
+    // Admin typos
+    gastocnemuis: { both: ["Lateral head of gastrocnemius", "Medial head of gastrocnemius"] },
+    "anterior tibilias": { both: ["Tibialis anterior muscle"] },
     // No patellar tendon mesh; the quadriceps insertion is the closest neighbour.
     "patellar tendon": { both: ["Rectus femoris muscle", "Vastus medialis muscle", "Vastus lateralis muscle"] },
     knee: { both: ["Popliteus muscle", "Vastus medialis muscle", "Vastus lateralis muscle"] },
@@ -543,19 +593,19 @@ const MAPPING = {
     "external oblique": { both: ["External abdominal oblique muscle"] },
     // === CHEST ===
     "pectoralis major": {
-        both: [
-            "Sternocostal head of pectoralis major muscle",
-            "Clavicular head of pectoralis major muscle",
-            "(Abdominal part of pectoralis major muscle)",
-        ],
+      both: [
+        "Sternocostal head of pectoralis major muscle",
+        "Clavicular head of pectoralis major muscle",
+        "(Abdominal part of pectoralis major muscle)"
+      ]
     },
     "pectoralis minor": { both: ["Pectoralis minor muscle"] },
     pecs: {
-        both: [
-            "Sternocostal head of pectoralis major muscle",
-            "Clavicular head of pectoralis major muscle",
-            "(Abdominal part of pectoralis major muscle)",
-        ],
+      both: [
+        "Sternocostal head of pectoralis major muscle",
+        "Clavicular head of pectoralis major muscle",
+        "(Abdominal part of pectoralis major muscle)"
+      ]
     },
     // === CORE ===
     "rectus abdominis": { both: ["Rectus abdominis muscle"] },
@@ -567,10 +617,10 @@ const MAPPING = {
     "internal obliques": { both: ["Internal abdominal oblique muscle"] },
     "external obliques": { both: ["External abdominal oblique muscle"] },
     obliques: {
-        both: [
-            "Internal abdominal oblique muscle",
-            "External abdominal oblique muscle",
-        ],
+      both: [
+        "Internal abdominal oblique muscle",
+        "External abdominal oblique muscle"
+      ]
     },
     diaphragm: { both: ["Diaphragm"] },
     // === HEAD / FACE (facial expression) ===
@@ -578,7 +628,7 @@ const MAPPING = {
     occipitalis: { both: ["Occipitalis muscle"] },
     occipitofrontalis: { both: ["Frontalis muscle", "Occipitalis muscle"] },
     "orbicularis oculi": {
-        both: ["Orbital part of orbicularis oculi", "Palpebral part of orbicularis oculi"],
+      both: ["Orbital part of orbicularis oculi", "Palpebral part of orbicularis oculi"]
     },
     "corrugator supercilii": { both: ["Corrugator supercilii"] },
     procerus: { both: ["Procerus muscle"] },
@@ -586,6 +636,7 @@ const MAPPING = {
     "depressor septi nasi": { both: ["Depressor septi nasi"] },
     "orbicularis oris": { both: ["Orbicularis oris muscle"] },
     buccinator: { both: ["Bucinator"] },
+    coccygeus: { both: ["Coccygeus muscle"] },
     bucinator: { both: ["Bucinator"] },
     "zygomaticus major": { both: ["Zygomaticus major muscle"] },
     "zygomaticus minor": { both: ["Zygomaticus minor muscle"] },
@@ -607,14 +658,14 @@ const MAPPING = {
     temporalis: { both: ["Temporalis muscle"] },
     "medial pterygoid": { both: ["Medial pterygoid muscle"] },
     "lateral pterygoid": {
-        both: ["Superior head of lateral pterygoid muscle", "Inferior head of lateral pterygoid muscle"],
+      both: ["Superior head of lateral pterygoid muscle", "Inferior head of lateral pterygoid muscle"]
     },
     pterygoids: {
-        both: [
-            "Medial pterygoid muscle",
-            "Superior head of lateral pterygoid muscle",
-            "Inferior head of lateral pterygoid muscle",
-        ],
+      both: [
+        "Medial pterygoid muscle",
+        "Superior head of lateral pterygoid muscle",
+        "Inferior head of lateral pterygoid muscle"
+      ]
     },
     // === EXTRAOCULAR (eye movement) ===
     "superior rectus": { both: ["Superior rectus muscle"] },
@@ -624,14 +675,14 @@ const MAPPING = {
     "superior oblique": { both: ["Superior oblique muscle"] },
     "inferior oblique": { both: ["Inferior oblique muscle"] },
     "extraocular muscles": {
-        both: [
-            "Superior rectus muscle",
-            "Inferior rectus muscle",
-            "Medial rectus muscle",
-            "Lateral rectus muscle",
-            "Superior oblique muscle",
-            "Inferior oblique muscle",
-        ],
+      both: [
+        "Superior rectus muscle",
+        "Inferior rectus muscle",
+        "Medial rectus muscle",
+        "Lateral rectus muscle",
+        "Superior oblique muscle",
+        "Inferior oblique muscle"
+      ]
     },
     // === SPINAL SEGMENTS ===
     // Note: Z-Anatomy vertebrae may have different naming - these are educated guesses
@@ -647,206 +698,150 @@ const MAPPING = {
     "t12-l5": { both: ["T12 vertebra", "L1 vertebra", "L2 vertebra", "L3 vertebra", "L4 vertebra", "L5 vertebra"] },
     "l2-l3": { both: ["L2 vertebra", "L3 vertebra"] },
     "l4-l5": { both: ["L4 vertebra", "L5 vertebra"] },
-    "l5-s1": { both: ["L5 vertebra", "S1 vertebra", "Sacrum"] },
-};
-/** Words that only qualify a muscle ("Distal Gluteus Maximus", "Posterior Deltoid") and can be dropped when no key matches. */
-const QUALIFIERS = ["anterior", "posterior", "medial", "lateral", "distal", "proximal", "upper", "lower", "deep", "superficial", "bilateral"];
-/** Trailing words that describe an area rather than a muscle. */
-const AREA_WORDS = ["region", "area", "muscles", "muscle", "tendons", "tendon", "same side", "level"];
-/** Region segments that pick the hand or foot variant of a shared muscle name (lumbricals, interossei...). */
-const CONTEXT_REGIONS = ["hand", "foot", "wrist", "ankle"];
-/** Keys whose mapping is restricted to one side. */
-function sided(m, side) {
-    if (side === "left")
-        return expandMapping({ left: m.both || m.left || [] });
-    if (side === "right")
-        return expandMapping({ right: m.both || m.right || [] });
+    "l5-s1": { both: ["L5 vertebra", "S1 vertebra", "Sacrum"] }
+  };
+  const QUALIFIERS = ["anterior", "posterior", "medial", "lateral", "distal", "proximal", "upper", "lower", "deep", "superficial", "bilateral"];
+  const AREA_WORDS = ["region", "area", "muscles", "muscle", "tendons", "tendon", "same side", "level"];
+  const CONTEXT_REGIONS = ["hand", "foot", "wrist", "ankle"];
+  function sided(m, side) {
+    if (side === "left") return expandMapping({ left: m.both || m.left || [] });
+    if (side === "right") return expandMapping({ right: m.both || m.right || [] });
     return expandMapping(m);
-}
-/** Direct lookup of one normalised name, trying the sided key first. */
-function lookupExact(name, side) {
+  }
+  function lookupExact(name, side) {
     if (side) {
-        const m = MAPPING[`${side} ${name}`];
-        if (m)
-            return expandMapping(m);
+      const m2 = MAPPING[`${side} ${name}`];
+      if (m2) return expandMapping(m2);
     }
     const m = MAPPING[name];
     return m ? sided(m, side) : null;
-}
-/** Resolve one muscle (no "&", no "/") to mesh names. */
-function resolvePart(raw, side, context) {
+  }
+  function resolvePart(raw, side, context) {
     let name = raw.replace(/\s+/g, " ").trim();
-    if (!name)
-        return [];
-    // Strip trailing area words: "popliteus area", "thenar muscles", "achilles tendon region".
+    if (!name) return [];
     let changed = true;
     while (changed) {
-        changed = false;
-        for (const w of AREA_WORDS) {
-            const re = new RegExp(`\\s+${w}$`);
-            if (re.test(name) && MAPPING[name] === undefined) {
-                name = name.replace(re, "").trim();
-                changed = true;
-            }
+      changed = false;
+      for (const w of AREA_WORDS) {
+        const re = new RegExp(`\\s+${w}$`);
+        if (re.test(name) && MAPPING[name] === void 0) {
+          name = name.replace(re, "").trim();
+          changed = true;
         }
+      }
     }
-    if (!name)
-        return [];
-    // Hand/foot context first ("Hand - Right Lumbricals" → "hand lumbricals").
+    if (!name) return [];
     if (context) {
-        const hit = lookupExact(`${context} ${name}`, side);
-        if (hit)
-            return hit;
+      const hit = lookupExact(`${context} ${name}`, side);
+      if (hit) return hit;
     }
     const direct = lookupExact(name, side);
-    if (direct)
-        return direct;
-    // Drop leading qualifiers one at a time: "distal gluteus maximus" → "gluteus maximus".
+    if (direct) return direct;
     const words = name.split(" ");
     for (let i = 0; i < words.length - 1 && QUALIFIERS.includes(words[i]); i++) {
-        const rest = words.slice(i + 1).join(" ");
-        const hit = (context && lookupExact(`${context} ${rest}`, side)) || lookupExact(rest, side);
-        if (hit)
-            return hit;
+      const rest = words.slice(i + 1).join(" ");
+      const hit = context && lookupExact(`${context} ${rest}`, side) || lookupExact(rest, side);
+      if (hit) return hit;
     }
-    // Longest key contained in the name ("semispinalis capitis muscle group" → "semispinalis capitis").
     let best = null;
     for (const key of Object.keys(MAPPING)) {
-        if (key.length < 4)
-            continue;
-        const re = new RegExp(`(^|\\s)${key.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}(\\s|$)`);
-        if (re.test(name) && (!best || key.length > best.length))
-            best = key;
+      if (key.length < 4) continue;
+      const re = new RegExp(`(^|\\s)${key.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}(\\s|$)`);
+      if (re.test(name) && (!best || key.length > best.length)) best = key;
     }
-    if (best)
-        return sided(MAPPING[best], side);
-    // Finally a name that is a prefix of a key ("rhomboid" → "rhomboid major" + "rhomboid minor").
+    if (best) return sided(MAPPING[best], side);
     if (name.length >= 5) {
-        const out = new Set();
-        for (const [key, m] of Object.entries(MAPPING)) {
-            if (key.startsWith(`${name} `))
-                for (const n of sided(m, side))
-                    out.add(n);
-        }
-        if (out.size)
-            return Array.from(out);
+      const out = /* @__PURE__ */ new Set();
+      for (const [key, m] of Object.entries(MAPPING)) {
+        if (key.startsWith(`${name} `)) for (const n of sided(m, side)) out.add(n);
+      }
+      if (out.size) return Array.from(out);
     }
     return [];
-}
-/** Expand "extensor carpi radialis longus/brevis" → ["extensor carpi radialis longus", "extensor carpi radialis brevis"]. */
-function expandSlash(part) {
-    if (!part.includes("/"))
-        return [part];
+  }
+  function expandSlash(part) {
+    if (!part.includes("/")) return [part];
     const words = part.split(" ");
     const i = words.findIndex((w) => w.includes("/"));
     const halves = words[i].split("/").map((h) => h.trim()).filter(Boolean);
     const before = words.slice(0, i).join(" ");
     const after = words.slice(i + 1).join(" ");
-    // Suffix form: shared stem + two endings ("... longus/brevis").
     const suffixed = halves.map((h) => [before, h, after].filter(Boolean).join(" "));
-    // Whole-name form: two complete names ("tensor fasciae latae/iliotibial band").
     const whole = part.split("/").map((p) => p.trim()).filter(Boolean);
     return [part, ...suffixed, ...whole];
-}
-/**
- * Given one of our muscle names, returns the list of Z-Anatomy mesh names
- * that should be highlighted in the 3D model.
- *
- * Handles the formats used in admin data:
- * - "Gluteus Maximus" → both sides; "Left Gluteus Maximus" / "Gluteus Maximus (left)" → one side
- * - "Hip - Back - Right Gluteus Medius", "Hand - Right - Extensor Digit Minimi" (side in any segment)
- * - "Back - Upper - Bilateral Rhomboid Major" → both sides
- * - "Biceps & Triceps", "Teres Major (Posterior) Pectoralis Minor (Anterior)" → union of the parts
- * - "Extensor Carpi Radialis Longus/Brevis", "Peroneus (Fibularis) Longus"
- */
-function getZAnatomyMeshNames(muscleName) {
-    let lower = muscleName.toLowerCase().trim();
-    if (!lower)
-        return [];
-    // Region segments: "Hip - Back - Right Gluteus Medius". The separator is a dash with whitespace on
-    // at least one side, so hyphenated words ("ilio-psoas", "t12-l5") stay intact.
-    const segs = /\s-|-\s/.test(lower)
-        ? lower.split(/\s*-\s+|\s+-\s*/).map((x) => x.trim()).filter(Boolean)
-        : [lower];
-    // Side may sit in any segment ("Hand - Right - Extensor Digit Minimi"); "bilateral" forces both sides.
+  }
+  function getZAnatomyMeshNames(muscleName, bodyPartName) {
+    let lower = muscleName.toLowerCase().trim().replace(/^(left|right)-(?=\S)/, "$1 ");
+    if (!lower) return [];
+    const segs = /\s-|-\s/.test(lower) ? lower.split(/\s*-\s+|\s+-\s*/).map((x) => x.trim()).filter(Boolean) : [lower];
     let side = null;
     let bilateral = false;
     const sideRe = /(^|[\s(])(left|right)(?=[\s)]|$)/;
     for (const seg of segs) {
-        const m = seg.match(sideRe);
-        if (m && !side)
-            side = m[2];
-        if (/\bbilateral\b/.test(seg))
-            bilateral = true;
+      const m = seg.match(sideRe);
+      if (m && !side) side = m[2];
+      if (/\bbilateral\b/.test(seg)) bilateral = true;
     }
-    if (bilateral)
-        side = null;
+    if (bilateral) side = null;
+    if (!side && !bilateral && bodyPartName) {
+      const m = bodyPartName.toLowerCase().match(/(^|[\s(-])(left|right)(?=[\s)-]|$)/);
+      if (m) side = m[2];
+    }
     const context = segs.length > 1 && CONTEXT_REGIONS.includes(segs[0].replace(/s$/, "")) ? segs[0].replace(/s$/, "") : null;
     let name = segs[segs.length - 1];
-    // Alias spelled inside parentheses: "Peroneus (Fibularis) Longus".
     name = name.replace(/\s*\(fibularis\)\s*/g, " ");
-    // Other parentheticals are qualifiers or separators: "(Anterior & Posterior)", "(Level T10)", "(Posterior)".
     name = name.replace(/\([^)]*\)/g, " & ");
     name = name.replace(/(^|[\s])(left|right)(?=[\s]|$)/g, " ").replace(/\bbilateral\b/g, " ");
     name = name.replace(/\s+/g, " ").trim();
-    if (!name)
-        return [];
-    const parts = name
-        .split(/\s*(?:&|,|\band\b)\s*/)
-        .map((p) => p.trim())
-        .filter(Boolean);
-    const out = new Set();
+    if (!name) return [];
+    const parts = name.split(/\s*(?:&|,|\band\b)\s*/).map((p) => p.trim()).filter(Boolean);
+    const out = /* @__PURE__ */ new Set();
     for (const part of parts) {
-        // A plain part has one candidate; "a/b" parts contribute every reading that resolves.
-        for (const candidate of expandSlash(part)) {
-            for (const n of resolvePart(candidate, side, context))
-                out.add(n);
-        }
+      for (const candidate of expandSlash(part)) {
+        for (const n of resolvePart(candidate, side, context)) out.add(n);
+      }
     }
     return Array.from(out);
-}
-function expandMapping(m) {
+  }
+  function expandMapping(m) {
     const names = [];
     if (m.both) {
-        for (const stem of m.both) {
-            // Special case: "Diaphragm" has no .l/.r
-            if (stem === "Diaphragm" || stem === "Linea alba" || stem === "Transverse arytenoid muscle") {
-                names.push(stem);
-            }
-            else {
-                names.push(`${stem}.l`);
-                names.push(`${stem}.r`);
-            }
+      for (const stem of m.both) {
+        if (stem === "Diaphragm" || stem === "Linea alba" || stem === "Transverse arytenoid muscle") {
+          names.push(stem);
+        } else {
+          names.push(`${stem}.l`);
+          names.push(`${stem}.r`);
         }
+      }
     }
     if (m.left) {
-        for (const stem of m.left) {
-            names.push(`${stem}.l`);
-        }
+      for (const stem of m.left) {
+        names.push(`${stem}.l`);
+      }
     }
     if (m.right) {
-        for (const stem of m.right) {
-            names.push(`${stem}.r`);
-        }
+      for (const stem of m.right) {
+        names.push(`${stem}.r`);
+      }
     }
     return names;
-}
-/**
- * Given a list of our muscle names, returns a deduplicated Set of all
- * Z-Anatomy mesh names that should be highlighted.
- */
-function getHighlightMeshNames(muscles) {
-    const result = new Set();
+  }
+  function getHighlightMeshNames(muscles) {
+    const result = /* @__PURE__ */ new Set();
     for (const m of muscles) {
-        for (const name of getZAnatomyMeshNames(m)) {
-            result.add(name);
-        }
+      for (const name of getZAnatomyMeshNames(m)) {
+        result.add(name);
+      }
     }
     return result;
-}
+  }
+  return __toCommonJS(zAnatomyMapping_exports);
+})();
 
+var M = __hwZMap;
 window.hwMuscleMeshes = function (names) {
-  return Array.from(getHighlightMeshNames((names || []).map(function (n) { return String(n || ""); })));
+  return Array.from(M.getHighlightMeshNames((names || []).map(function (n) { return String(n || ""); })));
 };
 window.highlightMuscles = function (muscles) {
   if (typeof muscles === "string") { try { muscles = JSON.parse(muscles); } catch (e) { muscles = []; } }
@@ -854,7 +849,10 @@ window.highlightMuscles = function (muscles) {
   for (var muscle of (Array.isArray(muscles) ? muscles : [])) {
     var name = typeof muscle === "string" ? muscle : String(muscle && muscle.name || "");
     var color = typeof muscle === "string" ? "" : String(muscle && muscle.color || "");
-    for (var mesh of getZAnatomyMeshNames(name)) {
+    var linked = muscle && typeof muscle === "object" && Array.isArray(muscle.meshes)
+      ? muscle.meshes.map(function (m) { return String(m || "").trim(); }).filter(Boolean)
+      : [];
+    for (var mesh of (linked.length ? linked : M.getZAnatomyMeshNames(name))) {
       if (!colors.has(mesh)) colors.set(mesh, color);
     }
   }

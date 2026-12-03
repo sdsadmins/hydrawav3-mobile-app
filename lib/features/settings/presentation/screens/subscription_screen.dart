@@ -63,12 +63,14 @@ class SubscriptionScreen extends ConsumerWidget {
             switch (productsAsync) {
               AsyncData(:final value) when value.isNotEmpty => Column(
                   children: [
-                    for (final product in value) ...[
+                    for (final product in comparePlanProducts(value, plan)) ...[
                       _ProductCard(
                         product: product,
+                        // A Free card is only listed when the org is on Free.
                         isCurrent: plan != null &&
-                            plan.productId != null &&
-                            plan.productId == product.id,
+                            ((plan.productId != null &&
+                                    plan.productId == product.id) ||
+                                product.name.trim().toLowerCase() == 'free'),
                       ),
                       const SizedBox(height: HwSpace.s2),
                     ],
@@ -92,6 +94,31 @@ class SubscriptionScreen extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// The plans to list under "Compare plans".
+///
+/// `GET /products/subscriptions` returns every "Free" product the backend
+/// holds — three today (two monthly, one yearly), shown as three identical
+/// "Free" cards. The website lists `GET /products`, which leaves Free out. So:
+/// paid plans as sent, plus ONE Free card, and only when it is the org's
+/// current plan (the matching product, else the first Free) so it can still be
+/// marked as current.
+@visibleForTesting
+List<Product> comparePlanProducts(
+    List<Product> products, SubscriptionPlan? plan) {
+  bool isFree(Product p) => p.name.trim().toLowerCase() == 'free';
+  final paid = [for (final p in products) if (!isFree(p)) p];
+  final frees = [for (final p in products) if (isFree(p)) p];
+  final onFree = plan != null &&
+      (plan.name.trim().toLowerCase() == 'free' ||
+          frees.any((p) => p.id != null && p.id == plan.productId));
+  if (!onFree || frees.isEmpty) return paid.isEmpty ? products : paid;
+  final current = frees.firstWhere(
+    (p) => p.id != null && p.id == plan.productId,
+    orElse: () => frees.first,
+  );
+  return [current, ...paid];
 }
 
 /// Real usage for the org's current plan — session time, AI reports, device

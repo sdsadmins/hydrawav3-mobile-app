@@ -29,7 +29,7 @@ class CoachBodyView extends StatefulWidget {
   final List<Map<String, dynamic>> markers;
 
   /// The selected set's muscle names and authored highlight colors.
-  final List<Map<String, String>> muscleHighlights;
+  final List<Map<String, Object>> muscleHighlights;
 
   /// Top-right button (the card's expand). Hidden when null.
   final IconData actionIcon;
@@ -356,7 +356,7 @@ class CoachFullSet {
   final List<String> sunMuscles;
   final List<String> moonMuscles;
   final List<CoachPadLabel> padLabels;
-  final List<Map<String, String>> muscleHighlights;
+  final List<Map<String, Object>> muscleHighlights;
 
   /// The unit this set is on, or null when it isn't in the session yet.
   final String? unitName;
