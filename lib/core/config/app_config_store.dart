@@ -44,10 +44,14 @@ class AppConfigStore {
       installerStore != 'com.apple' &&
       installerStore != 'com.android.vending';
 
-  /// `--dart-define=HW_FORCE_LIVE=true`: a sideloaded build (APK) that talks
-  /// to the LIVE Node server like a store install. Off unless passed, so
-  /// ordinary APK / TestFlight builds stay on the test server.
-  static const _forceLive = bool.fromEnvironment('HW_FORCE_LIVE');
+  /// True: every build — APK, TestFlight, Xcode Archive — talks to the LIVE
+  /// Node server like a store install.
+  /// TEMPORARY (2026-12-06): set to LIVE for testing against live data.
+  /// Change `defaultValue` back to `false` to send APK / TestFlight builds to
+  /// the test server again. (`--dart-define=HW_FORCE_LIVE=false` also does it
+  /// for one build.)
+  static const _forceLive =
+      bool.fromEnvironment('HW_FORCE_LIVE', defaultValue: true);
 
   static AppConfig _forThisInstall(AppConfig c) =>
       testInstall ? c.forTestInstall() : c;
