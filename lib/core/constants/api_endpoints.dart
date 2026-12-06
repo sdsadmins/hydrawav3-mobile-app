@@ -315,6 +315,12 @@ class ApiEndpoints {
   static String sessionCoachByBodyPart(String bodyPartId) =>
       'session-coach/body-part/${Uri.encodeComponent(bodyPartId)}';
 
+  /// A body part's muscles, each with `meshMuscleName` — the exact Z-Anatomy
+  /// node the admin linked it to on Mesh Map. The website's Session Coach
+  /// viewer lights muscles from this list (`getMuscleByBodyPartId`).
+  static String musclesByBodyPart(String bodyPartId) =>
+      'muscle/bodyPart/${Uri.encodeComponent(bodyPartId)}';
+
   // RAG chat history (Node `rag-chat-history`): Assistant transcripts saved
   // per client (or as guest), listed and read back per client.
   static const String ragChatHistory = 'rag-chat-history';

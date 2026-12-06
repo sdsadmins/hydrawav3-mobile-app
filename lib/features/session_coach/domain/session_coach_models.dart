@@ -104,10 +104,7 @@ class CoachMuscle {
       ),
       sunColor: _hexColor(j['sunColor'], fallback: kDefaultCoachSunColor),
       moonColor: _hexColor(j['moonColor'], fallback: kDefaultCoachMoonColor),
-      meshNames: [
-        for (final n in rawMesh is List ? rawMesh : [rawMesh])
-          if (n != null && n.toString().trim().isNotEmpty) n.toString().trim(),
-      ],
+      meshNames: _meshNameList(rawMesh),
       side: (j['side'] ?? '').toString().trim().toLowerCase(),
     );
   }
@@ -476,6 +473,21 @@ class CoachPadLabel {
   });
 }
 
+/// `meshMuscleName` (a node name or a list of them) as a clean list.
+List<String> _meshNameList(dynamic raw) => [
+      for (final n in raw is List ? raw : [raw])
+        if (n != null && n.toString().trim().isNotEmpty) n.toString().trim(),
+    ];
+
+/// Muscle id → linked Z-Anatomy nodes, from `GET muscle/bodyPart/:id` rows
+/// (`{_id, name, meshMuscleName}`). Rows without a link are left out.
+Map<String, List<String>> parseMuscleMeshLinks(List<dynamic> rows) => {
+      for (final r in rows.whereType<Map>())
+        if ((r['_id'] ?? r['id']) != null &&
+            _meshNameList(r['meshMuscleName']).isNotEmpty)
+          (r['_id'] ?? r['id']).toString(): _meshNameList(r['meshMuscleName']),
+    };
+
 /// [sets] with each set's other side added when [mirror] is on.
 List<CoachSet> mirroredSets(List<CoachSet> sets, {required bool mirror}) =>
     mirror ? [for (final s in sets) s.mirrored()] : sets;
@@ -564,6 +576,50 @@ class SessionCoach {
               .toList(),
       },
       updatedAt: DateTime.tryParse((j['updatedAt'] ?? '').toString()),
+    );
+  }
+
+  /// Any muscle the API sent without its `meshMuscleName` link.
+  bool get hasMuscleWithoutMesh => sets.values.any(
+      (list) => list.any((s) => s.muscles.any((m) => m.meshNames.isEmpty)));
+
+  /// This coach with each unlinked muscle given its nodes from [links]
+  /// (muscle id → nodes, from `GET muscle/bodyPart/:id`). A link the coach
+  /// already carries is kept.
+  SessionCoach withMeshLinks(Map<String, List<String>> links) {
+    CoachMuscle link(CoachMuscle m) {
+      final nodes = links[m.muscleId];
+      if (m.meshNames.isNotEmpty || nodes == null || nodes.isEmpty) return m;
+      return CoachMuscle(
+        muscleId: m.muscleId,
+        muscleName: m.muscleName,
+        sun: m.sun,
+        moon: m.moon,
+        muscleColor: m.muscleColor,
+        sunColor: m.sunColor,
+        moonColor: m.moonColor,
+        meshNames: nodes,
+        side: m.side,
+      );
+    }
+
+    return SessionCoach(
+      id: id,
+      bodyPartName: bodyPartName,
+      protocolsAll: protocolsAll,
+      protocolsByType: protocolsByType,
+      supportTypes: supportTypes,
+      sets: {
+        for (final e in sets.entries)
+          e.key: [
+            for (final s in e.value)
+              CoachSet(
+                  id: s.id,
+                  name: s.name,
+                  muscles: [for (final m in s.muscles) link(m)]),
+          ],
+      },
+      updatedAt: updatedAt,
     );
   }
 

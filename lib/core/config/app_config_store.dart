@@ -40,7 +40,14 @@ class AppConfigStore {
   /// APK or a debug run none — so the same build turns live once it's
   /// released on the store.
   static bool isTestInstall(String? installerStore) =>
-      installerStore != 'com.apple' && installerStore != 'com.android.vending';
+      !_forceLive &&
+      installerStore != 'com.apple' &&
+      installerStore != 'com.android.vending';
+
+  /// `--dart-define=HW_FORCE_LIVE=true`: a sideloaded build (APK) that talks
+  /// to the LIVE Node server like a store install. Off unless passed, so
+  /// ordinary APK / TestFlight builds stay on the test server.
+  static const _forceLive = bool.fromEnvironment('HW_FORCE_LIVE');
 
   static AppConfig _forThisInstall(AppConfig c) =>
       testInstall ? c.forTestInstall() : c;
