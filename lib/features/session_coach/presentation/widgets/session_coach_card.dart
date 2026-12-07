@@ -119,8 +119,8 @@ class _SessionCoachCardState extends ConsumerState<SessionCoachCard> {
   bool _applying = false;
   List<GlobalKey> _setKeys = const [];
 
-  /// "Mirror": show each set on both sides of the body, as the website's
-  /// Session Coach Mirror previews it (the admin saves one side only).
+  /// "Mirror": show each set on the other side of the body only (the admin
+  /// saves the left side; Mirror shows it on the right).
   /// Display only — units, protocols and timing are the same either way.
   bool _mirror = false;
 
@@ -1606,7 +1606,7 @@ class _MirrorToggle extends StatelessWidget {
   Widget build(BuildContext context) {
     return Semantics(
       toggled: on,
-      label: 'Mirror to both sides',
+      label: 'Mirror to the other side',
       excludeSemantics: true,
       child: Material(
         color: const Color.fromRGBO(26, 26, 26, .6),

@@ -127,16 +127,11 @@ class CoachMuscle {
   }
 }
 
-// ─── mirroring (left ⇄ right), the website's Session Coach "Mirror" ─────────
-// Ported from Hydrawav3-ai components/admin/addSessionCoach.tsx
-// (`mirrorMarker`, `mirrorMuscleContent`, `mirrorActiveSet`): the admin saves
-// one side only — Mirror there is a preview — so the app builds the other
-// side the same way to show what the admin saw.
-
-const _kMuscleRed = '#EF4444';
-const _kMuscleBlue = '#3B82F6';
-const _kPadRed = '#EF4444';
-const _kPadIndigo = '#818CF8';
+// ─── mirroring (left ⇄ right) ─────────────────────────────────────────────
+// The admin saves one side only (left). The app's Mirror checkbox shows the
+// same set on the OTHER side instead — only that side, not both: every pad is
+// reflected across the midline and each sided muscle swaps to its twin. Pad
+// types and colours stay as saved.
 
 /// Side word in a name: "Left Soleus", "Extensor digitorum (Left)".
 final _sideWordRe =
@@ -170,13 +165,10 @@ String _swapMeshSide(String name) => name.replaceFirstMapped(
       (m) => m.group(1)!.toLowerCase() == 'l' ? '.r' : '.l',
     );
 
-bool _sameColor(String a, String b) => a.toUpperCase() == b.toUpperCase();
-
 /// A pad reflected across the body's midline: the viewer centres the model
 /// on x = 0, so it is the same point and normal with x negated; the mesh
 /// swaps `.l` / `.r`.
-Map<String, dynamic> _mirrorMarker(Map<String, dynamic> marker, int n,
-    {String? type}) {
+Map<String, dynamic> _mirrorMarker(Map<String, dynamic> marker) {
   List<dynamic> flipX(dynamic v) {
     if (v is! List || v.length != 3) return v is List ? v : const [];
     final x = v[0];
@@ -187,51 +179,30 @@ Map<String, dynamic> _mirrorMarker(Map<String, dynamic> marker, int n,
   final mesh = marker['mesh'];
   return {
     ...marker,
-    'id': '${marker['id'] ?? 'pad'}_mirror$n',
+    'id': '${marker['id'] ?? 'pad'}_mirror',
     'position': flipX(marker['position']),
     'normal': flipX(marker['normal']),
     if (mesh is String && mesh.isNotEmpty) 'mesh': _swapMeshSide(mesh),
     if (side == 'left' || side == 'right') 'side': _otherSide(side as String),
-    if (type != null) 'type': type,
   };
 }
 
-/// What the opposite-side muscle gets: muscle colour always swapped (red ⇄
-/// blue); one pad only → the OTHER pad in the opposite colour (a red Sun
-/// becomes an indigo Moon); Sun and Moon → both carried across as they are.
-CoachMuscle _mirrorMuscle(CoachMuscle src, String toSide, int n) {
-  final muscleColor =
-      _sameColor(src.muscleColor, _kMuscleRed) ? _kMuscleBlue : _kMuscleRed;
-  String oppositePad(String c) =>
-      _sameColor(c, _kPadRed) ? _kPadIndigo : _kPadRed;
-  final onlySun = src.sun != null && src.moon == null;
-  final onlyMoon = src.moon != null && src.sun == null;
-  final base = (
-    id: '${src.muscleId}~mirror',
-    name: _swapSideInName(src.muscleName, toSide),
-    meshes: [for (final m in src.meshNames) _swapMeshSide(m)],
-  );
-  if (onlySun || onlyMoon) {
-    return CoachMuscle(
-      muscleId: base.id,
-      muscleName: base.name,
-      meshNames: base.meshes,
-      side: toSide,
-      muscleColor: muscleColor,
-      sun: onlyMoon ? _mirrorMarker(src.moon!, n, type: 'sun') : null,
-      moon: onlySun ? _mirrorMarker(src.sun!, n, type: 'moon') : null,
-      sunColor: oppositePad(src.moonColor),
-      moonColor: oppositePad(src.sunColor),
-    );
-  }
+/// The muscle on the other side: name, nodes and side swapped (a centre
+/// muscle keeps them), pads reflected, colours and pad types as saved.
+CoachMuscle _flipMuscle(CoachMuscle src) {
+  final from = src.bodySide;
+  final to = from == null ? null : _otherSide(from);
   return CoachMuscle(
-    muscleId: base.id,
-    muscleName: base.name,
-    meshNames: base.meshes,
-    side: toSide,
-    muscleColor: muscleColor,
-    sun: src.sun == null ? null : _mirrorMarker(src.sun!, n),
-    moon: src.moon == null ? null : _mirrorMarker(src.moon!, n),
+    muscleId: src.muscleId,
+    muscleName:
+        to == null ? src.muscleName : _swapSideInName(src.muscleName, to),
+    meshNames: to == null
+        ? src.meshNames
+        : [for (final m in src.meshNames) _swapMeshSide(m)],
+    side: to ?? src.side,
+    muscleColor: src.muscleColor,
+    sun: src.sun == null ? null : _mirrorMarker(src.sun!),
+    moon: src.moon == null ? null : _mirrorMarker(src.moon!),
     sunColor: src.sunColor,
     moonColor: src.moonColor,
   );
@@ -361,57 +332,13 @@ class CoachSet {
             .toList(),
       );
 
-  /// The set with its other side added, as the website's Mirror button
-  /// previews it: the side holding more pads (then more muscles, then left)
-  /// is copied to the other side; centre muscles stay single. A muscle whose
-  /// twin is already in the set is replaced by the mirror of the source,
-  /// except a Sun on one side and a Moon on the other (already a cross-body
-  /// pair), which is left as placed. Unchanged when no muscle has a side.
+  /// The set shown on the other side of the body only (saved left → shown
+  /// right): every muscle and pad flipped, nothing duplicated. Unchanged
+  /// when no muscle has a side.
   CoachSet mirrored() {
-    int pads(String side) => muscles.where((m) => m.bodySide == side).fold(
-        0, (n, m) => n + (m.sun != null ? 1 : 0) + (m.moon != null ? 1 : 0));
-    int count(String side) => muscles.where((m) => m.bodySide == side).length;
-    if (count('left') + count('right') == 0) return this;
-    final diff = (pads('right') - pads('left')) != 0
-        ? pads('right') - pads('left')
-        : count('right') - count('left');
-    final from = diff > 0 ? 'right' : 'left';
-    final to = _otherSide(from);
-
-    String key(CoachMuscle m) => m.meshNames.isNotEmpty
-        ? ([for (final n in m.meshNames) n.toLowerCase()]..sort()).join('|')
-        : m.muscleName.trim().toLowerCase();
-    bool onePad(CoachMuscle m) => (m.sun != null) != (m.moon != null);
-
-    final out = [...muscles];
-    var n = 0;
-    for (final src in muscles.where((m) => m.bodySide == from)) {
-      final twin = _mirrorMuscle(src, to, n++);
-      final at = out.indexWhere((m) => m != src && key(m) == key(twin));
-      if (at == -1) {
-        out.add(twin);
-        continue;
-      }
-      final existing = out[at];
-      if (onePad(src) &&
-          onePad(existing) &&
-          (src.sun != null) != (existing.sun != null)) {
-        continue; // already a Sun/Moon pair across the body
-      }
-      out[at] = CoachMuscle(
-        muscleId: existing.muscleId,
-        muscleName: existing.muscleName,
-        meshNames:
-            existing.meshNames.isNotEmpty ? existing.meshNames : twin.meshNames,
-        side: to,
-        muscleColor: twin.muscleColor,
-        sun: twin.sun,
-        moon: twin.moon,
-        sunColor: twin.sunColor,
-        moonColor: twin.moonColor,
-      );
-    }
-    return CoachSet(id: id, name: name, muscles: out);
+    if (!muscles.any((m) => m.bodySide != null)) return this;
+    return CoachSet(
+        id: id, name: name, muscles: [for (final m in muscles) _flipMuscle(m)]);
   }
 
   /// `{name, color, meshes?}` per muscle for the viewer's highlightMuscles:
@@ -426,14 +353,49 @@ class CoachSet {
             },
       ];
 
+  /// Where a pad sits, from the pad's own `mesh` / `region` (the database's
+  /// location), not from the muscle entry it is stored under: the admin page
+  /// can store a pad under a different muscle of the set than the one it was
+  /// placed on.
+  ///   1. its mesh is linked to a muscle of this set → that muscle's name;
+  ///   2. else its `region` (+ side), e.g. "Transverse part of trapezius (Left)";
+  ///   3. else the muscle it is stored under (older pads without either).
+  String padPlace(Map<String, dynamic> pad, CoachMuscle storedUnder) {
+    final mesh = (pad['mesh'] ?? '').toString().trim().toLowerCase();
+    if (mesh.isNotEmpty) {
+      if (storedUnder.meshNames.any((n) => n.trim().toLowerCase() == mesh)) {
+        return storedUnder.muscleName;
+      }
+      for (final m in muscles) {
+        if (m.muscleName.trim().isNotEmpty &&
+            m.meshNames.any((n) => n.trim().toLowerCase() == mesh)) {
+          return m.muscleName;
+        }
+      }
+    }
+    final region = (pad['region'] ?? '').toString().trim();
+    if (region.isNotEmpty) {
+      final side = (pad['side'] ?? '').toString().trim().toLowerCase();
+      final name = '${region[0].toUpperCase()}${region.substring(1)}';
+      return side == 'left' || side == 'right'
+          ? '$name (${side[0].toUpperCase()}${side.substring(1)})'
+          : name;
+    }
+    return storedUnder.muscleName;
+  }
+
   List<CoachPadLabel> get padLabels => [
         for (final m in muscles) ...[
           if (m.sun != null)
             CoachPadLabel(
-                type: 'sun', muscleName: m.muscleName, color: m.sunColor),
+                type: 'sun',
+                muscleName: padPlace(m.sun!, m),
+                color: m.sunColor),
           if (m.moon != null)
             CoachPadLabel(
-                type: 'moon', muscleName: m.muscleName, color: m.moonColor),
+                type: 'moon',
+                muscleName: padPlace(m.moon!, m),
+                color: m.moonColor),
         ],
       ];
 
@@ -453,11 +415,11 @@ class CoachSet {
 
   List<String> get sunMuscles => [
         for (final m in muscles)
-          if (m.sun != null) m.muscleName
+          if (m.sun != null) padPlace(m.sun!, m)
       ];
   List<String> get moonMuscles => [
         for (final m in muscles)
-          if (m.moon != null) m.muscleName
+          if (m.moon != null) padPlace(m.moon!, m)
       ];
 }
 

@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hydrawav3/features/session_coach/domain/session_coach_models.dart';
 
-/// The Mirror checkbox must show exactly what the website's Session Coach
-/// "Mirror" previews (Hydrawav3-ai addSessionCoach.tsx).
+/// The Mirror checkbox shows the saved set on the OTHER side only (admin
+/// saves left → app shows right), never both sides at once.
 void main() {
   // `GET /session-coach/:id` (Wrist, 2026-12-03), Support recovery · Option 1.
   final option1 = CoachSet.fromJson({
@@ -47,36 +47,31 @@ void main() {
     expect(m.bodySide, 'left');
     expect(option1.muscleHighlights.single['meshes'],
         ['Extensor digiti minimi.l']);
-  });
-
-  test('a single Sun mirrors to a Moon on the other side, opposite colours',
-      () {
+  });  test('saved left Sun shows on the right only, same pad and colours', () {
     final set = option1.mirrored();
-    expect(set.muscles, hasLength(2));
-    final src = set.muscles.first;
-    final twin = set.muscles.last;
-    expect(src.muscleName, 'Extensor digiti minimi (Left)'); // untouched
-    expect(twin.muscleName, 'Extensor digiti minimi (Right)');
-    expect(twin.meshNames, ['Extensor digiti minimi.r']);
-    expect(twin.side, 'right');
-    expect(twin.muscleColor, '#3B82F6'); // red muscle → blue
-    expect(twin.sun, isNull);
-    expect(twin.moon!['type'], 'moon');
-    expect(twin.moon!['position'], [-0.2601, 0.2228, 0.0099]);
-    expect(twin.moon!['normal'], [0.5824, 0.0833, 0.8086]);
-    expect(twin.moon!['mesh'], 'flexor carpi radialis.r');
-    expect(twin.moon!['side'], 'right');
-    expect(twin.moon!['id'], isNot(src.sun!['id']));
-    expect(twin.moonColor, '#818CF8'); // red Sun → indigo Moon
-    // Both sides drawn: two pads, two highlighted muscles.
-    expect(set.markers, hasLength(2));
+    expect(set.muscles, hasLength(1)); // not both sides
+    final m = set.muscles.single;
+    expect(m.muscleName, 'Extensor digiti minimi (Right)');
+    expect(m.meshNames, ['Extensor digiti minimi.r']);
+    expect(m.side, 'right');
+    expect(m.bodySide, 'right');
+    expect(m.muscleColor, '#EF4444');
+    expect(m.moon, isNull);
+    expect(m.sun!['type'], 'sun');
+    expect(m.sun!['position'], [-0.2601, 0.2228, 0.0099]);
+    expect(m.sun!['normal'], [0.5824, 0.0833, 0.8086]);
+    expect(m.sun!['mesh'], 'flexor carpi radialis.r');
+    expect(m.sun!['side'], 'right');
+    expect(m.sunColor, '#EF4444');
+    expect(set.markers, hasLength(1));
     expect(set.muscleHighlights.map((h) => h['meshes']), [
-      ['Extensor digiti minimi.l'],
       ['Extensor digiti minimi.r'],
     ]);
+    // Named from where the pad sits (its own mesh/region), flipped.
+    expect(set.padLabels.single.muscleName, 'Flexor carpi radialis (Right)');
   });
 
-  test('a Sun + Moon pair is copied across with the same colours', () {
+  test('a Sun + Moon pair moves across with the same colours', () {
     final set = CoachSet(id: 's', name: 'S', muscles: [
       CoachMuscle(
         muscleId: 'sol',
@@ -88,18 +83,17 @@ void main() {
         moonColor: '#EF4444',
       ),
     ]).mirrored();
-    final twin = set.muscles.last;
-    expect(twin.muscleName, 'Right Soleus');
-    expect(twin.meshNames, ['Soleus muscle.r']);
-    expect(twin.sun!['type'], 'sun');
-    expect(twin.moon!['type'], 'moon');
-    expect((twin.sun!['position'] as List).first, -0.1);
-    expect(twin.sunColor, '#818CF8');
-    expect(twin.moonColor, '#EF4444');
-    expect(set.markers, hasLength(4));
+    final m = set.muscles.single;
+    expect(m.muscleName, 'Right Soleus');
+    expect(m.meshNames, ['Soleus muscle.r']);
+    expect((m.sun!['position'] as List).first, -0.1);
+    expect((m.moon!['position'] as List).first, -0.12);
+    expect(m.sunColor, '#818CF8');
+    expect(m.moonColor, '#EF4444');
+    expect(set.markers, hasLength(2));
   });
 
-  test('centre muscles are not copied', () {
+  test('centre muscles stay, sided muscles swap, nothing is added', () {
     final set = const CoachSet(id: 's', name: 'S', muscles: [
       CoachMuscle(
           muscleId: 'la', muscleName: 'Linea alba', meshNames: ['Linea alba']),
@@ -110,9 +104,9 @@ void main() {
     ]).mirrored();
     expect(set.muscles.map((m) => m.muscleName), [
       'Linea alba',
-      'Rectus abdominis (Left)',
       'Rectus abdominis (Right)',
     ]);
+    expect(set.muscles.first.meshNames, ['Linea alba']);
   });
 
   test('no sided muscle: the set is shown as saved', () {
@@ -122,7 +116,7 @@ void main() {
     expect(identical(set.mirrored(), set), isTrue);
   });
 
-  test('right-heavy set mirrors right → left', () {
+  test('a set saved on the right flips to the left', () {
     final set = CoachSet(id: 's', name: 'S', muscles: [
       CoachMuscle(
         muscleId: 'sol',
@@ -131,31 +125,16 @@ void main() {
         sun: pad('sun', -0.1),
       ),
     ]).mirrored();
-    expect(set.muscles.last.muscleName, 'Soleus (Left)');
-    expect(set.muscles.last.meshNames, ['Soleus muscle.l']);
+    expect(set.muscles.single.muscleName, 'Soleus (Left)');
+    expect(set.muscles.single.meshNames, ['Soleus muscle.l']);
   });
 
-  test('Sun on one side + Moon on the twin is left as placed', () {
-    final set = CoachSet(id: 's', name: 'S', muscles: [
-      CoachMuscle(
-          muscleId: 'l',
-          muscleName: 'Soleus (Left)',
-          meshNames: const ['Soleus muscle.l'],
-          sun: pad('sun', 0.1)),
-      CoachMuscle(
-          muscleId: 'r',
-          muscleName: 'Soleus (Right)',
-          meshNames: const ['Soleus muscle.r'],
-          moon: pad('moon', -0.1)),
-    ]);
-    final m = set.mirrored();
-    expect(m.muscles, hasLength(2));
-    expect(m.markers.map((x) => x['id']), set.markers.map((x) => x['id']));
-  });
+
 
   test('mirroredSets is a no-op when off', () {
     final sets = [option1];
     expect(identical(mirroredSets(sets, mirror: false), sets), isTrue);
-    expect(mirroredSets(sets, mirror: true).single.muscles, hasLength(2));
+    expect(mirroredSets(sets, mirror: true).single.muscles.single.muscleName,
+        'Extensor digiti minimi (Right)');
   });
 }

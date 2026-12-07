@@ -41,8 +41,9 @@ void main() {
   test('the set lists its muscles and colours its pads', () {
     final set = coach().setsFor(kSupportActivation).single;
     expect(set.muscleNames, ['Leg - Lower - Back - Left Gastrocnemius']);
-    expect(set.sunMuscles, ['Leg - Lower - Back - Left Gastrocnemius']);
-    expect(set.moonMuscles, ['Leg - Lower - Back - Left Gastrocnemius']);
+    // Pads are named from their own stored location (region + side).
+    expect(set.sunMuscles, ['External abdominal oblique (Right)']);
+    expect(set.moonMuscles, ['External abdominal oblique (Left)']);
     expect(set.markers.map((m) => '${m['type']} ${m['color']}'),
         ['sun #818CF8', 'moon #EF4444']);
     expect(set.muscleHighlights, [
