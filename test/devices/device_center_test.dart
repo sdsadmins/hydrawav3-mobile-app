@@ -1,4 +1,9 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -15,6 +20,9 @@ import 'package:hydrawav3/features/devices/presentation/screens/device_list_scre
     show pairedDevicesProvider;
 import 'package:hydrawav3/features/devices/presentation/screens/device_register_screen.dart';
 import 'package:hydrawav3/features/devices/presentation/widgets/device_center_widgets.dart';
+import 'package:hydrawav3/features/clients/presentation/providers/client_providers.dart';
+import 'package:hydrawav3/features/history/data/history_repository.dart';
+import 'package:hydrawav3/features/history/domain/session_history_model.dart';
 import 'package:hydrawav3/features/session/domain/active_session_model.dart';
 import 'package:hydrawav3/features/session/presentation/providers/live_sessions_provider.dart';
 
@@ -51,6 +59,24 @@ const _units = [
   DeviceInfo(id: 'd2', name: 'Hydra-Unit 2', macAddress: '48:CA:43:B0:02:C4'),
 ];
 
+/// Two on Unit 1 (one under its ±1 address), one on another unit.
+final _sessions = [
+  for (final (id, mac, at) in [
+    ('a', '48:CA:43:B0:02:B2', DateTime.now()),
+    ('b', '48:ca:43:b0:02:b1', DateTime(2026, 1, 5, 14, 35)),
+    ('c', '48:CA:43:00:00:00', DateTime.now()),
+  ])
+    SessionHistoryItem(
+      id: id,
+      clientType: 'guest',
+      createdAt: at,
+      protocols: [
+        HistoryProtocol(
+            protocol: 'Deep Session', macAddress: mac, duration: 540)
+      ],
+    ),
+];
+
 /// Device Center in the v6 layout on phone and tablet: the connected unit
 /// reads Ready with its signal and firmware, the other Not connected, and a
 /// tap opens the detail page with every existing action on it.
@@ -75,11 +101,20 @@ void main() {
             ])),
         bleConnectionStatesProvider.overrideWith((ref) =>
             Stream.value({'ble-1': BleConnectionStatus.connected})),
+        allSessionsProvider.overrideWith((ref) async => _sessions),
+        clientListProvider.overrideWith((ref) async => const []),
         unitRssiProvider.overrideWith((ref, id) => Stream.value(-52)),
         bleScannerProvider.overrideWithValue(_FakeScanner()),
         startScanProvider.overrideWithValue(() async {}),
       ],
-      child: const MaterialApp(home: DeviceRegisterScreen()),
+      child: RepaintBoundary(
+        key: _shotKey,
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: ThemeData(brightness: Brightness.dark),
+          home: const DeviceRegisterScreen(),
+        ),
+      ),
     ));
     for (var i = 0; i < 4; i++) {
       await tester.pump(const Duration(milliseconds: 150));
@@ -92,7 +127,7 @@ void main() {
     testWidgets('list shows status, signal and firmware ($tag)',
         (tester) async {
       await pump(tester, size);
-      expect(find.text('Device Center'), findsOneWidget);
+      expect(find.text('Unit Center'), findsOneWidget);
       expect(find.text('1 of 2 connected · Gulf Coast Tarpons'), findsOneWidget);
       expect(find.text('Auto scan (BLE)'), findsOneWidget);
       expect(find.text('Ready'), findsOneWidget);
@@ -101,7 +136,7 @@ void main() {
       expect(find.byType(SignalBars), findsOneWidget);
       await tester.drag(find.byType(ListView), const Offset(0, -600));
       await tester.pump();
-      expect(find.text('Tap a unit for rename, WiFi setup, and status.'),
+      expect(find.text('Tap a unit to rename it or see its status.'),
           findsOneWidget);
       // The old per-card action row is gone from the list.
       expect(find.text('EDIT WIFI'), findsNothing);
@@ -111,27 +146,31 @@ void main() {
     testWidgets('a unit opens its detail page with every action ($tag)',
         (tester) async {
       await pump(tester, size);
-      await tester.tap(find.text('Hydra-Unit 1'));
+      await tester.tap(find.text('Unit 1'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       for (final t in [
         'Unit name',
-        'Rename — sent over Bluetooth',
+        'Connect and rename',
         'Connection',
         'Strong signal (-52 dBm)',
         '1.50',
         '48:CA:43:B0:02:B1',
         '1 Sun ☀ + 1 Moon ☾',
-        'Update WiFi network',
+        'Your sessions on this unit',
+        '2 in all · 1 today',
         'Locate',
-        'Device report',
-        'Device lease',
-        'Start hand-off',
+        'Unit report',
+        'Unit lease',
+        'Send home with a client',
         'Unregister unit',
       ]) {
         await tester.ensureVisible(find.text(t).first);
         expect(find.text(t), findsWidgets, reason: t);
       }
+      // v7: no Wi-Fi setting, and the link is never named
+      expect(find.textContaining('WiFi'), findsNothing);
+      expect(find.textContaining('Bluetooth'), findsNothing);
       expect(tester.takeException(), isNull);
 
       await tester.ensureVisible(find.byIcon(Icons.chevron_left_rounded).last);
@@ -139,14 +178,14 @@ void main() {
       await tester.tap(find.byIcon(Icons.chevron_left_rounded).last);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('Device Center'), findsOneWidget);
+      expect(find.text('Unit Center'), findsOneWidget);
     });
   }
 
   testWidgets('an unconnected unit hides signal and missing firmware',
       (tester) async {
     await pump(tester, const Size(390, 900));
-    await tester.tap(find.text('Hydra-Unit 2'));
+    await tester.tap(find.text('Unit 2'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Signal'), findsNothing);
@@ -154,4 +193,40 @@ void main() {
     expect(find.text('MAC ID'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('screenshots', (tester) async {
+    final dir = Platform.environment['SHOTS'];
+    final fonts = Platform.environment['ROBOTO_DIR'];
+    if (dir == null || fonts == null) return;
+    final l = FontLoader('Roboto');
+    for (final f in ['regular', 'medium', 'bold', 'black']) {
+      l.addFont(Future.value(ByteData.view(
+          File('$fonts/roboto-$f.ttf').readAsBytesSync().buffer)));
+    }
+    await l.load();
+    await (FontLoader('MaterialIcons')
+          ..addFont(Future.value(ByteData.view(
+              File('$fonts/materialicons-regular.otf')
+                  .readAsBytesSync()
+                  .buffer))))
+        .load();
+    Future<void> shot(String name) async {
+      final ro = tester
+          .renderObject<RenderRepaintBoundary>(find.byKey(_shotKey));
+      await tester.runAsync(() async {
+        final img = await ro.toImage(pixelRatio: 1);
+        final d = await img.toByteData(format: ui.ImageByteFormat.png);
+        File('$dir/$name.png').writeAsBytesSync(d!.buffer.asUint8List());
+      });
+    }
+
+    await pump(tester, const Size(390, 1250));
+    await shot('units');
+    await tester.tap(find.text('Unit 1'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await shot('unit');
+  });
 }
+
+final _shotKey = GlobalKey();

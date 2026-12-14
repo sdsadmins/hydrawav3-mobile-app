@@ -6,6 +6,9 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/intl.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:hydrawav3/core/storage/preferences.dart';
 import 'package:hydrawav3/features/session_coach/data/coach_plan_store.dart';
 import 'package:hydrawav3/features/session_coach/domain/session_coach_models.dart';
 import 'package:hydrawav3/features/clients/domain/client_model.dart';
@@ -25,7 +28,12 @@ void main() {
   Future<List<(String, String)>> pump(WidgetTester tester,
       {ClientMode mode = ClientMode.client,
       Map<String, String> current = const {},
-      CoachPlanRecord? savedCoachPlan}) async {
+      CoachPlanRecord? savedCoachPlan,
+      List<SessionHistoryItem> guestSessions = const [],
+      List<String> unitIds = const ['u1', 'u2'],
+      Map<String, String> unitMacs = const {},
+      Map<String, String> unitNames = const {},
+      List<String>? settingsFor}) async {
     final fonts = Platform.environment['ROBOTO_DIR'];
     if (fonts != null) {
       final l = FontLoader('Roboto');
@@ -35,14 +43,18 @@ void main() {
       }
       await l.load();
     }
-    tester.view.physicalSize = const Size(390, 300) * 2;
+    tester.view.physicalSize = const Size(390, 600) * 2;
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
     final applied = <(String, String)>[];
     await tester.pumpWidget(ProviderScope(
       overrides: [
         selectedClientProvider.overrideWith((ref) => malik),
         sessionClientModeProvider.overrideWith((ref) => mode),
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        guestHistoryProvider.overrideWith((ref) async => guestSessions),
         clientHistoryProvider.overrideWith((ref, id) async => [
               SessionHistoryItem(
                 id: 's1',
@@ -58,6 +70,8 @@ void main() {
               ProtocolSelectionOption(
                   id: 'p-deep', templateName: 'Deep-Tension Recovery'),
               ProtocolSelectionOption(id: 'p-en', templateName: 'Energizing 3'),
+              ProtocolSelectionOption(
+                  id: 'p-act', templateName: 'Performance Activation'),
             ]),
       ],
       child: MaterialApp(
@@ -68,7 +82,10 @@ void main() {
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: ContinueLastProtocol(
-                unitIds: const ['u1', 'u2'],
+                unitIds: unitIds,
+                unitMacs: unitMacs,
+                unitNames: unitNames,
+                onSettings: (id, _) => settingsFor?.add(id),
                 protocolIdByUnit: current,
                 savedCoachPlan: savedCoachPlan,
                 onApply: (u, p) async {
@@ -89,9 +106,12 @@ void main() {
   testWidgets('offers the last protocol and applies it to every unit',
       (tester) async {
     final applied = await pump(tester);
-    expect(find.text('Continue with Deep-Tension Recovery'), findsOneWidget);
-    expect(find.text("Malik's last session · Yesterday · on 2 units"),
+    expect(find.text("Malik's last session"), findsOneWidget);
+    expect(
+        find.text('Yesterday · ${DateFormat('h:mm a').format(yesterday)}'
+            ' · 1 unit · Recovery'),
         findsOneWidget);
+    expect(find.text('Body area not chosen'), findsOneWidget);
 
     final dir = Platform.environment['SHOTS'];
     if (dir != null) {
@@ -105,19 +125,91 @@ void main() {
       });
     }
 
-    await tester.tap(find.text('Continue with Deep-Tension Recovery'));
+    await tester.tap(find.text('Load'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(applied, [('u1', 'p-deep'), ('u2', 'p-deep')]);
     expect(find.text('Set Deep-Tension Recovery on 2 units'), findsOneWidget);
+    expect(find.text("Loaded Malik's session"), findsOneWidget);
   });
 
-  testWidgets('hidden for a guest, and once every unit already runs it',
-      (tester) async {
+  testWidgets('hidden for a guest with no sessions', (tester) async {
     await pump(tester, mode: ClientMode.guest);
-    expect(find.textContaining('Continue with'), findsNothing);
-    await pump(tester, current: const {'u1': 'p-deep', 'u2': 'p-deep'});
-    expect(find.textContaining('Continue with'), findsNothing);
+    expect(find.textContaining('last session'), findsNothing);
+    expect(find.text('Last guest session'), findsNothing);
+  });
+
+  testWidgets('Last guest session: each unit, its area and protocol; Load '
+      'puts each unit back', (tester) async {
+    final settingsFor = <String>[];
+    final applied = await pump(
+      tester,
+      mode: ClientMode.guest,
+      unitMacs: const {'u1': 'AA:01', 'u2': 'AA:02'},
+      unitNames: const {
+        'AA:01': 'Unit 1',
+        'AA:02': 'Unit 2',
+        'AA:03': 'Unit 3',
+      },
+      settingsFor: settingsFor,
+      guestSessions: [
+        SessionHistoryItem(
+          id: 'g1',
+          clientType: 'guest',
+          createdAt: yesterday,
+          protocols: const [
+            HistoryProtocol(
+                protocol: 'Performance Activation',
+                protocolId: 'p-act',
+                macAddress: 'aa:01',
+                advancedSettings: {'lights': false}),
+            HistoryProtocol(
+                protocol: 'Energizing 3',
+                protocolId: 'p-en',
+                macAddress: 'AA:02'),
+            HistoryProtocol(
+                protocol: 'Performance Activation',
+                protocolId: 'p-act',
+                macAddress: 'AA:03'),
+          ],
+        ),
+      ],
+    );
+    expect(find.text('Last guest session'), findsOneWidget);
+    expect(find.text('UNIT 3'), findsOneWidget);
+    expect(find.text('Body area not chosen'), findsNWidgets(3));
+    expect(find.text('Performance Activation'), findsNWidgets(2));
+
+    await tester.tap(find.text('Load'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(applied, [('u1', 'p-act'), ('u2', 'p-en')]);
+    expect(settingsFor, ['u1']);
+    expect(
+        find.text('Loaded the guest session from yesterday · 2 units. '
+            'Unit 3 is not connected'),
+        findsOneWidget);
+  });
+
+  testWidgets('guest session on the default protocol reads "Activation"',
+      (tester) async {
+    await pump(tester, mode: ClientMode.guest, guestSessions: [
+      SessionHistoryItem(
+        id: 'g1',
+        clientType: 'guest',
+        createdAt: yesterday,
+        protocols: const [
+          HistoryProtocol(
+              protocol: 'Performance Activation',
+              protocolId: 'p-act',
+              macAddress: 'AA:01'),
+        ],
+      ),
+    ], current: const {'u1': 'p-act', 'u2': 'p-act'});
+    expect(
+        find.text('Yesterday · ${DateFormat('h:mm a').format(yesterday)}'
+            ' · 1 unit · Activation'),
+        findsOneWidget);
   });
 
   testWidgets('local Session Coach plan is passed to the Session Coach card',
@@ -149,8 +241,9 @@ void main() {
       tester.element(find.byType(ContinueLastProtocol)),
     );
 
-    expect(find.text('Continue with Session Coach · Knee'), findsOneWidget);
-    await tester.tap(find.text('Continue with Session Coach · Knee'));
+    expect(find.text("Malik's last session"), findsOneWidget);
+    expect(find.text('Knee · Option 1'), findsOneWidget);
+    await tester.tap(find.text('Load'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 

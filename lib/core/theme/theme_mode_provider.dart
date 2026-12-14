@@ -16,9 +16,9 @@ class ThemeModeController extends StateNotifier<ThemeMode> {
 
   static ThemeMode _loadInitialMode(PreferencesService preferences) {
     return switch (preferences.themeMode) {
-      'dark' => ThemeMode.dark,
+      'light' => ThemeMode.light,
       'system' => ThemeMode.system,
-      _ => ThemeMode.light,
+      _ => ThemeMode.dark,
     };
   }
 

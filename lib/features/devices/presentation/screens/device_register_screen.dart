@@ -16,6 +16,7 @@ import '../../../../core/utils/dev_log.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../ble/data/ble_command_service.dart';
 import '../../../ble/data/ble_repository.dart';
+import '../../../ble/data/unit_names.dart' show unitDisplayName;
 import '../../../ble/presentation/providers/ble_connection_provider.dart';
 import '../../../ble/presentation/providers/ble_scan_provider.dart';
 import '../../../ble/services/ble_connector.dart';
@@ -79,8 +80,6 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
     }.toList();
   }
 
-  String _stripHydraPrefix(String value) =>
-      value.toLowerCase().startsWith('hydra-') ? value.substring(6) : value;
   String _prefixedBleName(String value) {
     final trimmed = value.trim();
     if (trimmed.isEmpty) return trimmed;
@@ -184,7 +183,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
     if (!validateForm && _nameCtrl.text.trim().isEmpty) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Please enter device name')),
+          const SnackBar(content: Text('Please enter a unit name')),
         );
       }
       return;
@@ -197,7 +196,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Failed to connect to Bluetooth device'),
+            content: Text('Couldn\'t connect to the unit'),
           ),
         );
       }
@@ -225,7 +224,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
                 content: Text(
-                  'Unable to read a valid hardware MAC from the device. Please reconnect and try again.',
+                  'Unable to read a valid hardware MAC from the unit. Please reconnect and try again.',
                 ),
               ),
             );
@@ -284,8 +283,8 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
 
       if (context.mounted) {
         final message = hardwareSynced
-            ? 'Device registered successfully and name synced to hardware'
-            : 'Device registered successfully';
+            ? 'Unit registered and its name saved on it'
+            : 'Unit registered';
 
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(message)));
@@ -352,7 +351,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text(
-                  'Bluetooth is off. Turn it on in Control Center to find your Hydra device.'),
+                  'Bluetooth is off. Turn it on in Control Center to find your unit.'),
             ),
           );
         }
@@ -461,329 +460,22 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
           );
       if (connected && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Bluetooth device connected.')),
+          const SnackBar(content: Text('Unit connected.')),
         );
       }
       return connected;
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Bluetooth connect failed: ${e.toString()}')),
+          SnackBar(content: Text('Couldn\'t connect: ${e.toString()}')),
         );
       }
       return false;
-    }
-  }
-
-  /// Locate the actually-advertised peripheral via a BLE scan and return its
-  /// [BluetoothDevice]. This is required for iOS (where peripherals are not
-  /// addressable by MAC — [remoteId] is an opaque per-install UUID) and is also
-  /// far more reliable than a direct connect-by-MAC on Android.
-  ///
-  /// Matching strategy:
-  ///  - Android: the hardware MAC (and its ±1 BLE-advertising variants).
-  ///  - iOS / fallback: the advertised device name (e.g. "Hydra-Foo"), since
-  ///    the MAC is hidden by the OS.
-  Future<BluetoothDevice?> _findAdvertisedDevice(
-    DeviceInfo device,
-    Set<String> candidateMacs, {
-    Duration timeout = const Duration(seconds: 15),
-  }) async {
-    final targetName = device.name.trim().toLowerCase();
-
-    bool matches(ScanResult r) {
-      if (candidateMacs.contains(_normalizeMac(r.device.remoteId.str))) {
-        return true;
-      }
-      if (targetName.isEmpty) return false;
-      final advName = r.advertisementData.advName.trim().toLowerCase();
-      final platformName = r.device.platformName.trim().toLowerCase();
-      return advName == targetName || platformName == targetName;
-    }
-
-    // Check anything already discovered first.
-    for (final r in _discoveredDevices) {
-      if (matches(r)) return r.device;
-    }
-
-    final completer = Completer<BluetoothDevice?>();
-    StreamSubscription<List<ScanResult>>? sub;
-
-    // Listen to the RAW scan stream (not the shared scanner's buffered stream)
-    // so we receive every advertisement immediately and don't depend on the
-    // shared scanner's internal state, which can be left "not actually
-    // scanning" on this screen after the register/connect flow. Subscribe
-    // BEFORE starting the scan so we never miss an early result.
-    sub = FlutterBluePlus.onScanResults.listen((results) {
-      for (final r in results) {
-        if (matches(r) && !completer.isCompleted) {
-          completer.complete(r.device);
-          return;
-        }
-      }
-    });
-
-    try {
-      // The screen already scans continuously (see initState). If for any
-      // reason no scan is live right now, start one — first via the shared
-      // scanner (handles permissions/Android quirks), then a direct fallback
-      // that bypasses the scanner's internal guard entirely.
-      if (!FlutterBluePlus.isScanningNow) {
-        ref.read(bleScannerProvider).initializeAutoScan();
-        await ref.read(startScanProvider)();
-      }
-      if (!FlutterBluePlus.isScanningNow) {
-        await FlutterBluePlus.startScan(
-          timeout: timeout,
-          androidUsesFineLocation: true,
-        );
-      }
-    } catch (_) {
-      // A scan may already be in progress — our listener still gets results.
-    }
-
-    final found =
-        await completer.future.timeout(timeout, onTimeout: () => null);
-    await sub.cancel();
-    return found;
-  }
-
-  Future<bool> _activateRegisteredDevice(DeviceInfo device) async {
-    final normalizedMac = _normalizeMac(device.macAddress);
-    _serialCtrl.text = normalizedMac;
-    _nameCtrl.text = device.name;
-
-    // Registered MAC is typically the WiFi/Hardware MAC (often ends with ...EC),
-    // but BLE advertising can use an adjacent MAC (often ...ED). For BLE actions
-    // (WiFi/rename), treat EC/ED (+1/-1) as the same physical device.
-    final candidates = _bleConnectCandidates(normalizedMac);
-    final candidateSet = candidates.toSet();
-
-    // If we're already connected to *any* candidate, reuse that connection.
-    if (_connectedDeviceMac != null &&
-        _isDeviceConnected &&
-        candidateSet.contains(_connectedDeviceMac)) {
-      _selectedDeviceMac = _connectedDeviceMac;
-      return true;
-    }
-
-    // Only disconnect current device if it's not one of the candidates.
-    if (_connectedDeviceMac != null &&
-        _isDeviceConnected &&
-        !candidateSet.contains(_connectedDeviceMac)) {
-      await ref
-          .read(bleRepositoryProvider)
-          .disconnectDevice(_connectedDeviceMac!);
-      if (mounted) {
-        _updateSheet(() {
-          _isDeviceConnected = false;
-          _connectedDeviceMac = null;
-        });
-      }
-    }
-
-    if (mounted) {
-      _updateSheet(() {
-        _selectedDeviceMac = candidates.first;
-        _submitting = true;
-        _connectingDevice = true;
-        _connectingDeviceMac = candidates.first;
-      });
-    }
-
-    try {
-      bool connected = false;
-      String? connectedCandidate;
-      // Prefer adjacent (+1) first for BLE actions when registered MAC is WiFi MAC.
-      // If the device's BLE MAC is the typical +1 variant, this avoids an initial
-      // failed attempt to connect to the WiFi MAC.
-      final plusOne = _deriveAdjacentMac(normalizedMac, delta: 1);
-      final minusOne = _deriveAdjacentMac(normalizedMac, delta: -1);
-
-      final preferredOrder = <String>{
-        if (plusOne != null) plusOne,
-        normalizedMac,
-        if (minusOne != null) minusOne,
-        ...candidates,
-      }.toList();
-
-      // Primary path (works on iOS + Android): scan for the device and connect
-      // to the discovered peripheral.
-      final scanned = await _findAdvertisedDevice(device, candidateSet);
-      if (scanned != null) {
-        final didConnect = await ref.read(bleRepositoryProvider).connectDevice(
-              scanned,
-              cachePairedDevice: false,
-            );
-        if (didConnect) {
-          connected = true;
-          connectedCandidate = _normalizeMac(scanned.remoteId.str);
-        }
-      }
-
-      // Fallback (Android only): direct connect-by-MAC candidates. iOS cannot
-      // connect by MAC, so it relies entirely on the scan path above.
-      if (!connected && defaultTargetPlatform != TargetPlatform.iOS) {
-        for (final candidate in preferredOrder) {
-          final didConnect =
-              await ref.read(bleRepositoryProvider).connectDevice(
-                    BluetoothDevice(remoteId: DeviceIdentifier(candidate)),
-                    cachePairedDevice: false,
-                  );
-          if (didConnect) {
-            connected = true;
-            connectedCandidate = candidate;
-            break;
-          }
-        }
-      }
-
-      // Fallback (iOS only): a manually-added device has no advertised-name or
-      // MAC link the matcher above can use, so the scan-by-identity path returns
-      // nothing. Mirror the device-list behavior, which connects fine on iOS:
-      // connect to a live-advertised Hydra peripheral — auto if exactly one is
-      // nearby, otherwise let the practitioner pick the physical device. Only
-      // reached after the existing paths have already failed, so nothing that
-      // works today changes.
-      if (!connected && defaultTargetPlatform == TargetPlatform.iOS) {
-        final hydraDevices = await _scanHydraPeripherals();
-        BluetoothDevice? target;
-        if (hydraDevices.length == 1) {
-          target = hydraDevices.first.device;
-        } else if (hydraDevices.length > 1) {
-          target = await _pickHydraPeripheral(hydraDevices);
-        }
-        if (target != null) {
-          final didConnect =
-              await ref.read(bleRepositoryProvider).connectDevice(
-                    target,
-                    cachePairedDevice: false,
-                  );
-          if (didConnect) {
-            connected = true;
-            connectedCandidate = _normalizeMac(target.remoteId.str);
-          }
-        }
-      }
-      if (mounted) {
-        _updateSheet(() {
-          _isDeviceConnected = connected;
-          _connectedDeviceMac = connected ? connectedCandidate : null;
-          _selectedDeviceMac = connected ? connectedCandidate : null;
-        });
-      }
-      return connected;
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Bluetooth connect failed: ${e.toString()}')),
-        );
-      }
-      return false;
-    } finally {
-      if (mounted) {
-        _updateSheet(() {
-          _submitting = false;
-          _connectingDevice = false;
-          _connectingDeviceMac = null;
-        });
-      }
     }
   }
 
   /// True when [r] is a Hydra peripheral — by advertised service UUID, or by an
   /// advertised name starting with "Hydra-" as a fallback.
-  bool _isHydraScanResult(ScanResult r) {
-    final expected = BleConstants.preferredServiceUuid;
-    if (expected != null && expected.isNotEmpty) {
-      final target = BleConstants.normalizeUuid(expected);
-      final hasService = r.advertisementData.serviceUuids
-          .any((u) => BleConstants.normalizeUuid(u.str) == target);
-      if (hasService) return true;
-    }
-    final advName = r.advertisementData.advName.trim().toLowerCase();
-    final platformName = r.device.platformName.trim().toLowerCase();
-    return advName.startsWith('hydra-') || platformName.startsWith('hydra-');
-  }
-
-  /// Collect live-advertised Hydra peripherals over a short window. Used by the
-  /// iOS connect fallback where a device can't be matched by name/MAC.
-  Future<List<ScanResult>> _scanHydraPeripherals({
-    Duration window = const Duration(seconds: 5),
-  }) async {
-    try {
-      if (!FlutterBluePlus.isScanningNow) {
-        ref.read(bleScannerProvider).initializeAutoScan();
-        await ref.read(startScanProvider)();
-      }
-    } catch (_) {
-      // A scan may already be in progress — the listener still gets results.
-    }
-
-    final byId = <String, ScanResult>{};
-    for (final r in _discoveredDevices) {
-      if (_isHydraScanResult(r)) byId[r.device.remoteId.str] = r;
-    }
-
-    final sub = FlutterBluePlus.onScanResults.listen((results) {
-      for (final r in results) {
-        if (_isHydraScanResult(r)) byId[r.device.remoteId.str] = r;
-      }
-    });
-    await Future<void>.delayed(window);
-    await sub.cancel();
-    return byId.values.toList();
-  }
-
-  /// Let the practitioner pick the physical device when several Hydra units are
-  /// advertising nearby (iOS connect fallback).
-  Future<BluetoothDevice?> _pickHydraPeripheral(
-      List<ScanResult> results) async {
-    if (!mounted) return null;
-    final sorted = [...results]..sort((a, b) => b.rssi.compareTo(a.rssi));
-    return showDialog<BluetoothDevice>(
-      context: context,
-      builder: (ctx) {
-        return AlertDialog(
-          backgroundColor: ThemeConstants.surface,
-          title: const Text('Select your device'),
-          content: SizedBox(
-            width: double.maxFinite,
-            child: ListView.separated(
-              shrinkWrap: true,
-              itemCount: sorted.length,
-              separatorBuilder: (_, __) =>
-                  Divider(height: 1, color: ThemeConstants.border),
-              itemBuilder: (_, i) {
-                final r = sorted[i];
-                final advName = r.advertisementData.advName.trim();
-                final platformName = r.device.platformName.trim();
-                final name = advName.isNotEmpty
-                    ? advName
-                    : (platformName.isNotEmpty ? platformName : 'Hydra device');
-                return ListTile(
-                  leading: Icon(Icons.bluetooth_rounded,
-                      color: ThemeConstants.accent),
-                  title: Text(name,
-                      style: TextStyle(color: ThemeConstants.textPrimary)),
-                  subtitle: Text('Signal ${r.rssi} dBm',
-                      style: TextStyle(color: ThemeConstants.textTertiary)),
-                  onTap: () => Navigator.of(ctx).pop(r.device),
-                );
-              },
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Cancel'),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
   Future<bool> _syncSelectedDeviceName() async {
     if (_selectedDeviceMac == null) return false;
 
@@ -840,7 +532,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Icon(
-                  Icons.bluetooth,
+                  Icons.waves_rounded,
                   color: ThemeConstants.accent,
                   size: 20,
                 ),
@@ -860,7 +552,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Enter device name below',
+                      'Enter the unit name below',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
@@ -874,7 +566,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
           ),
           const SizedBox(height: 16),
           Text(
-            'DEVICE NAME',
+            'Unit name',
             style: TextStyle(
               fontSize: 10,
               fontWeight: FontWeight.w700,
@@ -940,7 +632,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                       color: Colors.black,
                     ),
                   )
-                : const Text('PAIR NOW'),
+                : const Text('Register unit'),
           ),
         ],
       ),
@@ -1022,7 +714,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
               )
             else
               Icon(
-                Icons.bluetooth_connected,
+                Icons.waves_rounded,
                 color: isSelected
                     ? ThemeConstants.accent
                     : ThemeConstants.textTertiary,
@@ -1034,7 +726,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    deviceName.isEmpty ? 'Unknown Device' : deviceName,
+                    deviceName.isEmpty ? 'Unknown unit' : deviceName,
                     style: TextStyle(
                       color: ThemeConstants.textPrimary,
                       fontSize: 13,
@@ -1140,7 +832,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
       );
 
   /// Locate modal: read-only MAC + Beep toggle + Locate button.
-  Future<void> _openLocateModal(DeviceInfo device) async {
+  Future<void> _openLocateModal(DeviceInfo device, String? linkedId) async {
     await showDialog<void>(
       context: context,
       builder: (dialogContext) {
@@ -1151,7 +843,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
             return _modalShell(
               icon: Icons.my_location_rounded,
               iconColor: ThemeConstants.accent,
-              title: 'Locate Device',
+              title: 'Locate unit',
               onClose: () => Navigator.of(dialogContext).pop(),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -1219,10 +911,19 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                           : () async {
                               setModalState(() => sending = true);
                               try {
-                                await ref
-                                    .read(deviceRepositoryProvider)
-                                    .locateDeviceViaMqtt(device.macAddress,
-                                        beeping: beep);
+                                // Straight to the unit when this phone is
+                                // linked to it: units on firmware 1.67+ have
+                                // no Wi-Fi, so the cloud can't reach them.
+                                final repo =
+                                    ref.read(deviceRepositoryProvider);
+                                if (linkedId != null) {
+                                  await repo.locateDeviceViaBle(linkedId,
+                                      beeping: beep);
+                                } else {
+                                  await repo.locateDeviceViaMqtt(
+                                      device.macAddress,
+                                      beeping: beep);
+                                }
                                 if (dialogContext.mounted) {
                                   Navigator.of(dialogContext).pop();
                                 }
@@ -1313,7 +1014,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
             return _modalShell(
               icon: Icons.fact_check_rounded,
               iconColor: ThemeConstants.accent,
-              title: 'Device Report',
+              title: 'Unit report',
               onClose: () {
                 timer?.cancel();
                 Navigator.of(dialogContext).pop();
@@ -1451,850 +1152,11 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
     );
   }
 
-  /// Web-parity WiFi configuration flow:
-  /// handshake -> searching -> config -> success.
-  Future<void> _openWifiModal(DeviceInfo device) async {
-    final ssidCtrl = TextEditingController();
-    final passCtrl = TextEditingController();
-    final deviceMac = _normalizeMac(device.macAddress);
-
-    InputDecoration fieldDecoration(String hint, {Widget? suffix}) {
-      return InputDecoration(
-        hintText: hint,
-        hintStyle: TextStyle(color: ThemeConstants.textTertiary, fontSize: 14),
-        filled: true,
-        fillColor: ThemeConstants.surfaceVariant.withValues(alpha: 0.42),
-        suffixIcon: suffix,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(color: ThemeConstants.border),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(color: ThemeConstants.border),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(color: ThemeConstants.accent),
-        ),
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-      );
-    }
-
-    try {
-      await showDialog<void>(
-        context: context,
-        barrierDismissible: false,
-        builder: (dialogContext) {
-          var step = 'handshake'; // handshake | searching | config | success
-          var connectError = '';
-          var showPassword = false;
-          var sending = false;
-
-          return StatefulBuilder(
-            builder: (context, setModalState) {
-              Future<void> startHandshake() async {
-                setModalState(() {
-                  step = 'searching';
-                  connectError = '';
-                });
-                final ok = await _activateRegisteredDevice(device);
-                if (!dialogContext.mounted) return;
-                setModalState(() {
-                  if (ok) {
-                    step = 'config';
-                  } else {
-                    step = 'handshake';
-                    connectError =
-                        'Couldn\'t reach the device over Bluetooth. Make sure it '
-                        'is powered on and nearby, then try again.';
-                  }
-                });
-              }
-
-              Future<void> sendCreds() async {
-                final ssid = ssidCtrl.text.trim();
-                if (ssid.isEmpty) {
-                  ScaffoldMessenger.of(dialogContext).showSnackBar(
-                    const SnackBar(content: Text('Wi-Fi name is required')),
-                  );
-                  return;
-                }
-                final targetMac = _connectedDeviceMac;
-                if (targetMac == null) {
-                  setModalState(() {
-                    step = 'handshake';
-                    connectError =
-                        'Bluetooth connection lost. Please reconnect and try again.';
-                  });
-                  return;
-                }
-                setModalState(() => sending = true);
-                final success = await ref
-                    .read(bleCommandServiceProvider)
-                    .sendWifiCredentials(
-                      targetMac,
-                      ssid: ssid,
-                      password: passCtrl.text,
-                    );
-                if (success) {
-                  // The device drops BLE to join WiFi; stop the connector's
-                  // background auto-reconnect loop so it doesn't churn retries.
-                  try {
-                    await ref
-                        .read(bleRepositoryProvider)
-                        .disconnectDevice(targetMac);
-                  } catch (_) {}
-                  if (mounted) {
-                    _isDeviceConnected = false;
-                    _connectedDeviceMac = null;
-                    _selectedDeviceMac = null;
-                  }
-                  if (!dialogContext.mounted) return;
-                  setModalState(() {
-                    sending = false;
-                    step = 'success';
-                  });
-                  Future.delayed(const Duration(milliseconds: 1600), () {
-                    if (dialogContext.mounted) {
-                      Navigator.of(dialogContext).pop();
-                    }
-                  });
-                } else {
-                  if (!dialogContext.mounted) return;
-                  setModalState(() => sending = false);
-                  ScaffoldMessenger.of(dialogContext).showSnackBar(
-                    const SnackBar(
-                      content: Text('Wi-Fi send failed. Please try again.'),
-                    ),
-                  );
-                }
-              }
-
-              final headerIcon = step == 'success'
-                  ? Icons.check_circle_rounded
-                  : step == 'config'
-                      ? Icons.wifi_rounded
-                      : Icons.bluetooth_rounded;
-              final headerColor = step == 'success'
-                  ? ThemeConstants.success
-                  : ThemeConstants.accent;
-              final title = step == 'success'
-                  ? 'All set'
-                  : step == 'config'
-                      ? 'Configure WiFi'
-                      : 'Bluetooth Handshake';
-
-              Widget body;
-              switch (step) {
-                case 'searching':
-                  body = Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const SizedBox(height: 8),
-                      SizedBox(
-                        width: 38,
-                        height: 38,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 3,
-                          valueColor:
-                              AlwaysStoppedAnimation(ThemeConstants.accent),
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      Text(
-                        'Establishing a secure Bluetooth link…',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: ThemeConstants.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: LinearProgressIndicator(
-                          minHeight: 6,
-                          backgroundColor: ThemeConstants.surfaceVariant,
-                          valueColor:
-                              AlwaysStoppedAnimation(ThemeConstants.accent),
-                        ),
-                      ),
-                    ],
-                  );
-                  break;
-                case 'config':
-                  body = Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: ThemeConstants.success.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color:
-                                ThemeConstants.success.withValues(alpha: 0.3),
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(Icons.check_circle_rounded,
-                                size: 16, color: ThemeConstants.success),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                'Connected to ${device.name}',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: ThemeConstants.textPrimary,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      Text('WIFI NAME (SSID)',
-                          style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.3,
-                              color: ThemeConstants.textSecondary)),
-                      const SizedBox(height: 8),
-                      TextField(
-                        controller: ssidCtrl,
-                        style: TextStyle(color: ThemeConstants.textPrimary),
-                        decoration: fieldDecoration('Enter WiFi name'),
-                        onChanged: (_) => setModalState(() {}),
-                      ),
-                      const SizedBox(height: 14),
-                      Text('PASSWORD',
-                          style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.3,
-                              color: ThemeConstants.textSecondary)),
-                      const SizedBox(height: 8),
-                      TextField(
-                        controller: passCtrl,
-                        obscureText: !showPassword,
-                        style: TextStyle(color: ThemeConstants.textPrimary),
-                        decoration: fieldDecoration(
-                          'Enter WiFi password',
-                          suffix: IconButton(
-                            onPressed: () => setModalState(
-                                () => showPassword = !showPassword),
-                            icon: Icon(
-                              showPassword
-                                  ? Icons.visibility_off
-                                  : Icons.visibility,
-                              color: ThemeConstants.textTertiary,
-                              size: 20,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 20),
-                      SizedBox(
-                        height: 48,
-                        child: ElevatedButton(
-                          onPressed: sending || ssidCtrl.text.trim().isEmpty
-                              ? null
-                              : sendCreds,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: ThemeConstants.accent,
-                            disabledBackgroundColor:
-                                ThemeConstants.surfaceVariant,
-                            shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14)),
-                          ),
-                          child: sending
-                              ? const SizedBox(
-                                  height: 20,
-                                  width: 20,
-                                  child: CircularProgressIndicator(
-                                      strokeWidth: 2, color: Colors.black))
-                              : Text('Send Credentials',
-                                  style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                      color: _onAccent(context))),
-                        ),
-                      ),
-                    ],
-                  );
-                  break;
-                case 'success':
-                  body = Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const SizedBox(height: 4),
-                      Text(
-                        'Wi-Fi credentials sent.',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: ThemeConstants.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        '${device.name} is now connecting to WiFi.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: ThemeConstants.textSecondary,
-                        ),
-                      ),
-                    ],
-                  );
-                  break;
-                default: // handshake
-                  body = Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        'Connect to ${device.name} over Bluetooth to update its '
-                        'WiFi network.',
-                        style: TextStyle(
-                          fontSize: 13,
-                          height: 1.4,
-                          color: ThemeConstants.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: ThemeConstants.surfaceVariant
-                              .withValues(alpha: 0.4),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: ThemeConstants.border),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(Icons.memory,
-                                size: 16, color: ThemeConstants.textTertiary),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                deviceMac,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: ThemeConstants.textSecondary,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (connectError.isNotEmpty) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          connectError,
-                          style: TextStyle(
-                            color: ThemeConstants.error,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 20),
-                      SizedBox(
-                        height: 48,
-                        child: ElevatedButton.icon(
-                          onPressed: startHandshake,
-                          icon: Icon(Icons.bluetooth_searching_rounded,
-                              size: 18, color: _onAccent(context)),
-                          label: Text(
-                            connectError.isEmpty
-                                ? 'Start Handshake'
-                                : 'Retry Handshake',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: _onAccent(context),
-                            ),
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: ThemeConstants.accent,
-                            shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14)),
-                          ),
-                        ),
-                      ),
-                    ],
-                  );
-              }
-
-              return Dialog(
-                backgroundColor: Colors.transparent,
-                insetPadding: const EdgeInsets.symmetric(horizontal: 28),
-                child: Container(
-                  padding: const EdgeInsets.all(20),
-                  decoration: BoxDecoration(
-                    color: ThemeConstants.surface,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: ThemeConstants.border),
-                  ),
-                  child: SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              width: 40,
-                              height: 40,
-                              decoration: BoxDecoration(
-                                color: headerColor.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Icon(headerIcon,
-                                  color: headerColor, size: 20),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Text(
-                                title,
-                                style: TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w800,
-                                  color: ThemeConstants.textPrimary,
-                                ),
-                              ),
-                            ),
-                            if (step != 'searching' && step != 'success')
-                              IconButton(
-                                onPressed: () =>
-                                    Navigator.of(dialogContext).pop(),
-                                icon: Icon(Icons.close,
-                                    color: ThemeConstants.textSecondary),
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(),
-                              ),
-                          ],
-                        ),
-                        const SizedBox(height: 18),
-                        body,
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            },
-          );
-        },
-      );
-    } finally {
-      // Defer disposal until after the dialog's final teardown frame so a
-      // last rebuild (route exit / keyboard insets) can't touch a disposed
-      // controller.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        ssidCtrl.dispose();
-        passCtrl.dispose();
-      });
-    }
-  }
-
-  /// Edit Name modal — web-parity 4-step flow:
-  /// pairing -> searching -> name-edit -> success. Works on Android + iOS
-  /// (the handshake uses the scan-then-connect path in [_activateRegisteredDevice]).
-  Future<void> _openEditNameModal(DeviceInfo device) async {
-    final nameCtrl =
-        TextEditingController(text: _stripHydraPrefix(device.name.trim()));
-
-    try {
-      await showDialog<void>(
-        context: context,
-        barrierDismissible: false,
-        builder: (dialogContext) {
-          var step = 'pairing'; // pairing | searching | name-edit | success
-          var connectError = '';
-          var saving = false;
-
-          return StatefulBuilder(
-            builder: (context, setModalState) {
-              Future<void> startPairing() async {
-                setModalState(() {
-                  step = 'searching';
-                  connectError = '';
-                });
-                final ok = await _activateRegisteredDevice(device);
-                if (!dialogContext.mounted) return;
-                setModalState(() {
-                  if (ok) {
-                    step = 'name-edit';
-                  } else {
-                    step = 'pairing';
-                    connectError =
-                        'Couldn\'t reach the device over Bluetooth. Make sure it '
-                        'is powered on and nearby, then try again.';
-                  }
-                });
-              }
-
-              Future<void> save() async {
-                final raw = nameCtrl.text.trim();
-                if (raw.isEmpty) {
-                  ScaffoldMessenger.of(dialogContext).showSnackBar(
-                    const SnackBar(content: Text('Device name is required')),
-                  );
-                  return;
-                }
-                final targetMac = _connectedDeviceMac;
-                if (targetMac == null) {
-                  setModalState(() {
-                    step = 'pairing';
-                    connectError =
-                        'Bluetooth connection lost. Please pair again.';
-                  });
-                  return;
-                }
-                setModalState(() => saving = true);
-                final finalName = _prefixedBleName(raw);
-
-                var synced = false;
-                try {
-                  synced = await ref
-                      .read(bleCommandServiceProvider)
-                      .sendRename(targetMac, finalName);
-                } catch (_) {}
-                if (synced) {
-                  try {
-                    await ref
-                        .read(bleRepositoryProvider)
-                        .renamePairedDevice(targetMac, finalName);
-                  } catch (_) {}
-                }
-
-                var backendUpdated = false;
-                if (device.id != null) {
-                  try {
-                    await ref
-                        .read(deviceRepositoryProvider)
-                        .renameDevice(device.id!, finalName);
-                    backendUpdated = true;
-                    ref.refresh(wifiDevicesByOrgProvider);
-                  } catch (_) {}
-                }
-
-                // The device may drop BLE after rename; stop reconnect churn.
-                try {
-                  await ref
-                      .read(bleRepositoryProvider)
-                      .disconnectDevice(targetMac);
-                } catch (_) {}
-                if (mounted) {
-                  _isDeviceConnected = false;
-                  _connectedDeviceMac = null;
-                  _selectedDeviceMac = null;
-                }
-                if (!dialogContext.mounted) return;
-
-                if (backendUpdated || synced) {
-                  setModalState(() {
-                    saving = false;
-                    step = 'success';
-                  });
-                  Future.delayed(const Duration(milliseconds: 1600), () {
-                    if (dialogContext.mounted) {
-                      Navigator.of(dialogContext).pop();
-                    }
-                  });
-                } else {
-                  setModalState(() => saving = false);
-                  ScaffoldMessenger.of(dialogContext).showSnackBar(
-                    const SnackBar(content: Text('Name update failed')),
-                  );
-                }
-              }
-
-              final headerIcon = step == 'success'
-                  ? Icons.check_circle_rounded
-                  : step == 'name-edit'
-                      ? Icons.drive_file_rename_outline_rounded
-                      : Icons.bluetooth_rounded;
-              final headerColor = step == 'success'
-                  ? ThemeConstants.success
-                  : ThemeConstants.accent;
-              final title = step == 'success' ? 'Name Updated' : 'Edit Name';
-
-              Widget body;
-              switch (step) {
-                case 'searching':
-                  body = Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const SizedBox(height: 8),
-                      SizedBox(
-                        width: 38,
-                        height: 38,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 3,
-                          valueColor:
-                              AlwaysStoppedAnimation(ThemeConstants.accent),
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      Text(
-                        'Pairing with the device over Bluetooth…',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                            fontSize: 13, color: ThemeConstants.textSecondary),
-                      ),
-                    ],
-                  );
-                  break;
-                case 'name-edit':
-                  body = Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: ThemeConstants.success.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                              color: ThemeConstants.success
-                                  .withValues(alpha: 0.3)),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(Icons.check_circle_rounded,
-                                size: 16, color: ThemeConstants.success),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                'Bluetooth connected',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: ThemeConstants.textPrimary,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      _modalLabel('DEVICE NAME'),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Text(
-                            'Hydra-',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: ThemeConstants.textPrimary,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextField(
-                              controller: nameCtrl,
-                              autofocus: true,
-                              onChanged: (_) => setModalState(() {}),
-                              style:
-                                  TextStyle(color: ThemeConstants.textPrimary),
-                              decoration: InputDecoration(
-                                hintText: 'Enter name here',
-                                hintStyle: TextStyle(
-                                    color: ThemeConstants.textTertiary,
-                                    fontSize: 14),
-                                filled: true,
-                                fillColor: ThemeConstants.surfaceVariant
-                                    .withValues(alpha: 0.42),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                  borderSide:
-                                      BorderSide(color: ThemeConstants.border),
-                                ),
-                                enabledBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                  borderSide:
-                                      BorderSide(color: ThemeConstants.border),
-                                ),
-                                focusedBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                  borderSide:
-                                      BorderSide(color: ThemeConstants.accent),
-                                ),
-                                contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 12, vertical: 12),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 20),
-                      SizedBox(
-                        height: 48,
-                        child: ElevatedButton(
-                          onPressed: saving || nameCtrl.text.trim().isEmpty
-                              ? null
-                              : save,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: ThemeConstants.accent,
-                            disabledBackgroundColor:
-                                ThemeConstants.surfaceVariant,
-                            shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14)),
-                          ),
-                          child: saving
-                              ? const SizedBox(
-                                  height: 20,
-                                  width: 20,
-                                  child: CircularProgressIndicator(
-                                      strokeWidth: 2, color: Colors.black))
-                              : Text('Save Name',
-                                  style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                      color: _onAccent(context))),
-                        ),
-                      ),
-                    ],
-                  );
-                  break;
-                case 'success':
-                  body = Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const SizedBox(height: 4),
-                      Text(
-                        'Name updated.',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: ThemeConstants.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'The device name has been updated successfully.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                            fontSize: 13, color: ThemeConstants.textSecondary),
-                      ),
-                    ],
-                  );
-                  break;
-                default: // pairing
-                  body = Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        'Pair with ${device.name} over Bluetooth to rename it.',
-                        style: TextStyle(
-                          fontSize: 13,
-                          height: 1.4,
-                          color: ThemeConstants.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: ThemeConstants.surfaceVariant
-                              .withValues(alpha: 0.4),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: ThemeConstants.border),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(Icons.memory,
-                                size: 16, color: ThemeConstants.textTertiary),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                _normalizeMac(device.macAddress),
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: ThemeConstants.textSecondary,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (connectError.isNotEmpty) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          connectError,
-                          style: TextStyle(
-                            color: ThemeConstants.error,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 20),
-                      SizedBox(
-                        height: 48,
-                        child: ElevatedButton.icon(
-                          onPressed: startPairing,
-                          icon: Icon(Icons.bluetooth_searching_rounded,
-                              size: 18, color: _onAccent(context)),
-                          label: Text(
-                            connectError.isEmpty
-                                ? 'Pair Bluetooth'
-                                : 'Retry Pairing',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: _onAccent(context),
-                            ),
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: ThemeConstants.accent,
-                            shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14)),
-                          ),
-                        ),
-                      ),
-                    ],
-                  );
-              }
-
-              return _modalShell(
-                icon: headerIcon,
-                iconColor: headerColor,
-                title: title,
-                onClose: (step == 'searching' || step == 'success')
-                    ? null
-                    : () => Navigator.of(dialogContext).pop(),
-                child: body,
-              );
-            },
-          );
-        },
-      );
-    } finally {
-      WidgetsBinding.instance.addPostFrameCallback((_) => nameCtrl.dispose());
-    }
-  }
-
   Future<void> _removeRegisteredDevice(DeviceInfo device) async {
     if (device.id == null) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Device id missing for removal')),
+          const SnackBar(content: Text('This unit can\'t be removed right now')),
         );
       }
       return;
@@ -2313,8 +1175,9 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Remove Device'),
-        content: Text('Remove ${device.name} from this organization?'),
+        title: const Text('Unregister this unit?'),
+        content: Text('${unitDisplayName(device.name)} disappears from your units until it is '
+            'registered again. No session history is lost.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -2322,7 +1185,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
           ),
           TextButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Remove', style: TextStyle(color: Colors.red)),
+            child: const Text('Unregister', style: TextStyle(color: Colors.red)),
           ),
         ],
       ),
@@ -2346,12 +1209,12 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
       }
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('Device removed')));
+            .showSnackBar(const SnackBar(content: Text('Unit unregistered')));
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Remove failed: ${e.toString()}')));
+            SnackBar(content: Text('Couldn\'t unregister: ${e.toString()}')));
       }
     }
   }
@@ -2410,7 +1273,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 Expanded(
-                                  child: Text('Register New Hardware',
+                                  child: Text('Register a unit',
                                       style: TextStyle(
                                           fontSize: 20,
                                           fontWeight: FontWeight.w700,
@@ -2456,7 +1319,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                                               : ThemeConstants.border,
                                         ),
                                       ),
-                                      child: Text('AUTO SCAN (BLE)',
+                                      child: Text('Auto scan (BLE)',
                                           style: TextStyle(
                                               fontSize: 13,
                                               fontWeight: FontWeight.w600,
@@ -2489,7 +1352,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                                               : ThemeConstants.border,
                                         ),
                                       ),
-                                      child: Text('MANUAL ENTRY',
+                                      child: Text('Manual entry',
                                           style: TextStyle(
                                               fontSize: 13,
                                               fontWeight: FontWeight.w600,
@@ -2592,7 +1455,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                                           MainAxisAlignment.center,
                                       children: [
                                         Text(
-                                          'Searching for Hydrawav3 Devices',
+                                          'Looking for units nearby',
                                           style: TextStyle(
                                             color: ThemeConstants.textSecondary,
                                             fontSize: 14,
@@ -2605,7 +1468,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                                           padding: const EdgeInsets.symmetric(
                                               horizontal: 24),
                                           child: Text(
-                                            'Make sure your Hydra device is powered on and in range.',
+                                            'Make sure the unit is switched on and close to this phone.',
                                             textAlign: TextAlign.center,
                                             style: TextStyle(
                                               color:
@@ -2637,7 +1500,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                                                 BorderRadius.circular(16),
                                           ),
                                         ),
-                                        child: Text('RESCAN AREA',
+                                        child: Text('Search again',
                                             style: TextStyle(
                                                 fontSize: 14,
                                                 fontWeight: FontWeight.w700,
@@ -2655,7 +1518,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                                               borderRadius:
                                                   BorderRadius.circular(16)),
                                         ),
-                                        child: Text('RESCAN AREA',
+                                        child: Text('Search again',
                                             style: TextStyle(
                                                 fontSize: 14,
                                                 fontWeight: FontWeight.w700,
@@ -2680,7 +1543,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      'MANUAL ENTRY IS RESTRICTED TO VERIFIED DEVICE MAC IDENTIFIERS ONLY.',
+                                      'Enter the MAC ID printed on the unit.',
                                       style: TextStyle(
                                           fontSize: 12,
                                           color: ThemeConstants.accent,
@@ -2694,7 +1557,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Text('HARDWARE FRIENDLY NAME',
+                                  Text('Unit name',
                                       style: TextStyle(
                                           fontSize: 11,
                                           color: ThemeConstants.textSecondary,
@@ -2706,7 +1569,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                                     style: TextStyle(
                                         color: ThemeConstants.textPrimary),
                                     decoration: InputDecoration(
-                                      hintText: 'e.g. Recovery_Sun_A',
+                                      hintText: 'e.g. Unit 1',
                                       hintStyle: TextStyle(
                                           color: ThemeConstants.textTertiary,
                                           fontSize: 14),
@@ -2733,7 +1596,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                                             : null,
                                   ),
                                   const SizedBox(height: 20),
-                                  Text('MAC IDENTIFIER (XX:XX:XX:XX:XX:XX)',
+                                  Text('MAC ID (XX:XX:XX:XX:XX:XX)',
                                       style: TextStyle(
                                           fontSize: 11,
                                           color: ThemeConstants.textSecondary,
@@ -2802,7 +1665,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                                               child: CircularProgressIndicator(
                                                   strokeWidth: 2,
                                                   color: Colors.black))
-                                          : Text('REGISTER ASSET',
+                                          : Text('Register unit',
                                               style: TextStyle(
                                                   fontSize: 14,
                                                   fontWeight: FontWeight.w700,
@@ -2856,8 +1719,8 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
     );
   }
 
-  /// v6 Device Center → tap a unit: its detail page. Every button there calls
-  /// the same flow the card's action row used to (rename, WiFi, locate,
+  /// Unit Center → tap a unit: its detail page. Every button there calls
+  /// the same flow the card's action row used to (locate,
   /// report, remove); hand-off opens Users, where a lease is set up per
   /// client.
   void _openDetail(DeviceInfo device) {
@@ -2865,9 +1728,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
       builder: (_) => DeviceDetailPage(
         device: device,
         candidates: _bleConnectCandidates(device.macAddress),
-        onRename: () => _openEditNameModal(device),
-        onWifi: () => _openWifiModal(device),
-        onLocate: () => _openLocateModal(device),
+        onLocate: (linkedId) => _openLocateModal(device, linkedId),
         onReport: () => _openDiagnosticModal(device),
         onHandOff: () => context.go(RoutePaths.users),
         onUnregister: () => _removeRegisteredDevice(device),
@@ -2932,7 +1793,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          'Device Center',
+                          'Unit Center',
                           style: TextStyle(
                             fontSize: 24,
                             fontWeight: FontWeight.w800,
@@ -2986,7 +1847,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(Icons.bluetooth_searching_rounded,
+                        Icon(Icons.radar_rounded,
                             size: 19, color: p.copperInk),
                         const SizedBox(width: 8),
                         Text(
@@ -3058,7 +1919,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
 
                       if (devicesAsync.hasError && !devicesAsync.hasValue) {
                         return _pullableMessage(
-                          'Unable to load devices: ${devicesAsync.error}',
+                          'Unable to load units: ${devicesAsync.error}',
                         );
                       }
 
@@ -3077,8 +1938,8 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                       if (filteredDevices.isEmpty) {
                         return _pullableMessage(
                           _searchText.isEmpty
-                              ? 'No registered devices found.'
-                              : 'No devices match your search.',
+                              ? 'No units registered yet.'
+                              : 'No units match your search.',
                         );
                       }
 
@@ -3092,7 +1953,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                             return Padding(
                               padding: const EdgeInsets.only(top: 4),
                               child: Text(
-                                'Tap a unit for rename, WiFi setup, and status.',
+                                'Tap a unit to rename it or see its status.',
                                 textAlign: TextAlign.center,
                                 style: TextStyle(fontSize: 13, color: p.ink3),
                               ),

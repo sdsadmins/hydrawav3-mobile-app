@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import '../../../../core/utils/extensions.dart' show clockMss;
 import '../../../../core/config/app_config_store.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -12,6 +13,7 @@ import '../../../../core/constants/api_endpoints.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/network/dio_client.dart';
 import '../../../../core/router/route_names.dart';
+import '../../../../core/storage/preferences.dart';
 import '../../../../core/theme/hw_tokens.dart';
 import '../../../../core/theme/theme_mode_provider.dart';
 import '../../../../core/theme/text_scale_provider.dart';
@@ -35,13 +37,20 @@ import '../../../home/presentation/providers/hub_stats_provider.dart';
 import '../../../musics/presentation/providers/music_provider.dart';
 import '../../../notifications/presentation/providers/notification_provider.dart';
 import '../../../payments/presentation/providers/token_balance_provider.dart';
+import '../../../payments/presentation/widgets/token_details_sheet.dart';
 import '../../../practitioners/data/practitioner_repository.dart';
 import '../../../practitioners/presentation/org_team_sheet.dart';
 import '../../../presets/presentation/providers/preset_provider.dart';
 import '../../../splash/presentation/screens/splash_screen.dart';
 import '../../../protocols/presentation/providers/protocol_provider.dart';
 import '../widgets/account_sheets.dart';
+import '../../../tour/app_tour.dart' show startAppTourFrom, startPageTour, tourKey;
 import '../widgets/org_sheets.dart';
+
+/// Rows v7 took off More: AI Hub, History, the Labs & insights group (Measure
+/// Breath, AI Mobility Report, Game Day, This Week, Last Session), Rental
+/// Economics and the Readiness Score switch. Set true to bring them back.
+const _kShowRowsV7Dropped = false;
 
 /// The **More** tab — account, organizations, library, devices, session
 /// defaults and settings, ported from the UI handoff spec's `renderMore`.
@@ -192,18 +201,23 @@ class SettingsScreen extends ConsumerWidget {
                     const SizedBox(height: HwSpace.s3),
                     const _RoleCard(),
                     const SizedBox(height: HwSpace.s5),
-                    const _OrganizationsSection(),
+                    KeyedSubtree(
+                        key: tourKey('more.org'),
+                        child: const _OrganizationsSection()),
                     const SizedBox(height: HwSpace.s5),
                     const _AppearanceSection(),
                     const SizedBox(height: HwSpace.s5),
-                    const _PlanSection(),
+                    KeyedSubtree(
+                        key: tourKey('more.plan'), child: const _PlanSection()),
                     const SizedBox(height: HwSpace.s5),
                     const _LibrarySection(),
                     const SizedBox(height: HwSpace.s5),
                     const _ResourcesSection(),
                     const SizedBox(height: HwSpace.s5),
-                    const _LabsSection(),
-                    const SizedBox(height: HwSpace.s5),
+                    if (_kShowRowsV7Dropped) ...[
+                      const _LabsSection(),
+                      const SizedBox(height: HwSpace.s5),
+                    ],
                     const _DevicesSection(),
                     const SizedBox(height: HwSpace.s5),
                     const _SessionDefaultsSection(),
@@ -277,18 +291,48 @@ class SettingsScreen extends ConsumerWidget {
     );
   }
 
-  Widget _pageTitle(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(2, 12, 2, HwSpace.s4),
-        child: Text(
-          'More',
-          style: TextStyle(
-            fontSize: HwType.xxl,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.48,
-            color: RefPalette.of(context).ink,
+  Widget _pageTitle(BuildContext context) {
+    final p = RefPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(0, 12, 0, HwSpace.s4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              'More',
+              style: TextStyle(
+                fontSize: 24,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.48,
+                color: p.ink,
+              ),
+            ),
           ),
-        ),
-      );
+          Semantics(
+            button: true,
+            container: true,
+            label: 'Show me around',
+            excludeSemantics: true,
+            onTap: () => startPageTour(context, 'more'),
+            child: HwPress(
+              onTap: () => startPageTour(context, 'more'),
+              child: Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: p.card,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: p.cardline),
+                ),
+                child:
+                    Icon(Icons.help_outline_rounded, size: 20, color: p.ink2),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   // -------------------------------------------------------------------------
   // Sheets
@@ -515,6 +559,11 @@ class _RoleCard extends ConsumerWidget {
 // 2 · Your organizations
 // ---------------------------------------------------------------------------
 
+String _fmtCredits(double v) =>
+    v == v.roundToDouble() ? v.round().toString() : v.toStringAsFixed(1);
+
+/// v7 `LA-more`: one card for the organization in use, with Switch and Team.
+/// Every other organization is behind Switch.
 class _OrganizationsSection extends ConsumerWidget {
   const _OrganizationsSection();
 
@@ -524,253 +573,418 @@ class _OrganizationsSection extends ConsumerWidget {
     final auth = ref.watch(authStateProvider);
     final orgs = ref.watch(organizationProvider);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
+    return orgs.when(
+      loading: () => HwCard(
+        child: Text(
+          'Loading organizations…',
+          style: TextStyle(fontSize: HwType.cap, color: p.ink3),
+        ),
+      ),
+      error: (e, _) => HwCard(
+        child: Row(
           children: [
-            const Expanded(child: HwEyebrow('Your organizations')),
-            orgs.maybeWhen(
-              data: (list) => Text(
-                '${list.length} org${list.length == 1 ? '' : 's'} · tap to switch',
-                style: TextStyle(fontSize: HwType.eyebrow, color: p.ink3),
+            Expanded(
+              child: Text(
+                'Couldn\'t load your organizations.',
+                style: TextStyle(fontSize: HwType.cap, color: p.ink2),
               ),
-              orElse: () => const SizedBox.shrink(),
+            ),
+            HwPress(
+              onTap: () => ref.invalidate(organizationProvider),
+              child: Text(
+                'Retry',
+                style: TextStyle(
+                  fontSize: HwType.cap,
+                  fontWeight: FontWeight.w700,
+                  color: p.copperInk,
+                ),
+              ),
             ),
           ],
         ),
-        orgs.when(
-          loading: () => HwCard(
-            child: Text(
-              'Loading organizations…',
-              style: TextStyle(fontSize: HwType.cap, color: p.ink3),
-            ),
-          ),
-          error: (e, _) => HwCard(
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Couldn\'t load your organizations.',
-                    style: TextStyle(fontSize: HwType.cap, color: p.ink2),
-                  ),
-                ),
-                HwPress(
-                  onTap: () => ref.invalidate(organizationProvider),
-                  child: Text(
-                    'Retry',
-                    style: TextStyle(
-                      fontSize: HwType.cap,
-                      fontWeight: FontWeight.w700,
-                      color: p.copperInk,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          data: (list) => Column(
-            children: [
-              for (final org in list)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: HwSpace.s2),
-                  child: _OrgCard(
-                    org: org,
-                    active: org['id'].toString() == auth.selectedOrgId,
-                  ),
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: HwSpace.s1),
-        // Opens the spec's sheet in place rather than pushing
-        // `/select-organization?create=1`. That page is the LOGIN GATE — landing
-        // on it just to add a second business reads as being signed out, and it
-        // navigates away from More on success instead of returning here.
-        AddOrganizationButton(
-          onTap: () async {
-            final created = await showAddOrganizationSheet(context);
-            if (created == true) ref.invalidate(organizationProvider);
-          },
-        ),
-      ],
+      ),
+      data: (list) {
+        final org = list
+                .where((o) => o['id'].toString() == auth.selectedOrgId)
+                .firstOrNull ??
+            list.firstOrNull;
+        // None yet: the only thing to do is add one.
+        if (org == null) {
+          return AddOrganizationButton(
+              onTap: () => _addOrganization(context, ref));
+        }
+        return _OrgCard(org: org, all: list);
+      },
     );
   }
 }
 
+// Opens the spec's sheet in place rather than pushing
+// `/select-organization?create=1`. That page is the LOGIN GATE — landing on it
+// just to add a second business reads as being signed out, and it navigates
+// away from More on success instead of returning here.
+Future<void> _addOrganization(BuildContext context, WidgetRef ref) async {
+  final created = await showAddOrganizationSheet(context);
+  if (created == true) ref.invalidate(organizationProvider);
+}
+
+Future<void> _switchOrganization(
+    BuildContext context, WidgetRef ref, String orgId, String name) async {
+  await ref.read(authStateProvider.notifier).setOrganization(orgId, name);
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(content: Text('Switched to $name')),
+  );
+  // Picking an organization is the start of working in it, so land on the
+  // Session tab rather than leaving the practitioner parked on More.
+  context.go(RoutePaths.devices);
+}
+
+/// The team sheet. Credits and plan are only known for the organization in
+/// use: those endpoints are per selected org.
+void _openTeam(BuildContext context, WidgetRef ref, String orgId, String name) {
+  final active = orgId == ref.read(authStateProvider).selectedOrgId;
+  final tokens = active ? ref.read(tokenBalanceProvider) : null;
+  showOrgTeamSheet(
+    context,
+    orgId: orgId,
+    orgName: name,
+    creditsLeft: tokens == null ? null : _fmtCredits(tokens),
+    planName: active ? ref.read(currentPlanProvider).valueOrNull?.name : null,
+  );
+}
+
+String _orgName(Map<String, dynamic> org) =>
+    (org['name'] ?? 'Organization').toString();
+
 class _OrgCard extends ConsumerWidget {
   final Map<String, dynamic> org;
-  final bool active;
-  const _OrgCard({required this.org, required this.active});
+  final List<Map<String, dynamic>> all;
+  const _OrgCard({required this.org, required this.all});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = RefPalette.of(context);
-    final name = (org['name'] ?? 'Organization').toString();
+    final name = _orgName(org);
     final orgId = org['id'].toString();
-    // Credits are only known for the organization in use — the balance and
-    // plan endpoints are per selected org.
-    final plan = active ? ref.watch(currentPlanProvider).valueOrNull : null;
-    final tokens = active ? ref.watch(tokenBalanceProvider) : null;
     // v5 `50-admin`: the account owner manages each organization's team.
     final admin = ref.watch(isPrimaryAdminProvider);
     final team =
         admin ? ref.watch(practitionersByOrgProvider(orgId)).valueOrNull : null;
-
+    final description = (org['description'] ?? '').toString().trim();
     final subtitle = [
-      if (org['description'] != null) org['description'].toString(),
+      if (description.isNotEmpty) description,
       if (team != null)
         '${team.length} practitioner${team.length == 1 ? '' : 's'}',
     ].join(' · ');
 
-    Future<void> switchTo() async {
-      await ref.read(authStateProvider.notifier).setOrganization(orgId, name);
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Switched to $name')),
-      );
-      // Picking an organization is the start of working in it, so land on the
-      // Session tab rather than leaving the practitioner parked on More.
-      context.go(RoutePaths.devices);
-    }
-
     return HwCard(
-      accented: active,
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // `.v5a-orghd` — tap to switch.
-          HwPress(
-            onTap: active ? () {} : switchTo,
-            child: Row(
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: active ? p.tanSoft : p.bg2,
-                    borderRadius: BorderRadius.circular(13),
-                  ),
-                  child: Center(
-                    child: HwIcon(
-                      HwIcons.building,
-                      size: 20,
-                      color: active ? p.copperInk : p.ink3,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: HwSpace.s3),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        name,
-                        style: TextStyle(
-                          fontSize: HwType.md,
-                          fontWeight: FontWeight.w700,
-                          color: p.ink,
-                        ),
+          Row(
+            children: [
+              const _OrgMark(),
+              const SizedBox(width: HwSpace.s3),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      all.length > 1
+                          ? 'ORGANIZATION · ${all.length} ON THIS ACCOUNT'
+                          : 'YOUR ORGANIZATION',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1.05,
+                        color: p.copperInk,
                       ),
-                      if (subtitle.isNotEmpty) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          subtitle,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: HwType.eyebrow, color: p.ink3),
-                        ),
-                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      name,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: p.ink,
+                      ),
+                    ),
+                    if (subtitle.isNotEmpty) ...[
+                      const SizedBox(height: 1),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: p.ink3),
+                      ),
                     ],
-                  ),
+                  ],
                 ),
-                if (active) const HwPill('Active', tone: HwPillTone.copper),
-              ],
-            ),
+              ),
+            ],
           ),
-          // `.v5a-credits` — "Plan · organization credits · N left".
-          if (active && tokens != null) ...[
-            const SizedBox(height: HwSpace.s3),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-              decoration: BoxDecoration(
-                color: p.bg2,
-                borderRadius: BorderRadius.circular(12),
+          const SizedBox(height: HwSpace.s3),
+          Row(
+            children: [
+              Expanded(
+                child: _OrgButton(
+                  icon: HwIcon(HwIcons.swap, size: 16, color: p.copperInk),
+                  label: 'Switch',
+                  onTap: () => _showSwitchSheet(context, ref, all),
+                ),
               ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${plan != null ? '${plan.name} · ' : ''}organization credits',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style:
-                          TextStyle(fontSize: HwType.eyebrow, color: p.ink3),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    '${_fmtCredits(tokens)} left',
-                    style: TextStyle(
-                      fontSize: HwType.cap,
-                      fontWeight: FontWeight.w800,
-                      color: p.copperInk,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          // `.v5a-ax` — only what an API backs: Manage users.
-          if (admin) ...[
-            const SizedBox(height: HwSpace.s3),
-            Row(
-              children: [
-                HwPress(
-                  onTap: () => showOrgTeamSheet(
-                    context,
-                    orgId: orgId,
-                    orgName: name,
-                    creditsLeft:
-                        active && tokens != null ? _fmtCredits(tokens) : null,
-                    planName: plan?.name,
-                  ),
-                  child: Container(
-                    height: 38,
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: p.cardline),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.group_outlined, size: 16, color: p.ink2),
-                        const SizedBox(width: 6),
-                        Text(
-                          'Manage users',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            color: p.ink2,
-                          ),
-                        ),
-                      ],
-                    ),
+              if (admin) ...[
+                const SizedBox(width: HwSpace.s2),
+                Expanded(
+                  key: tourKey('more.team'),
+                  child: _OrgButton(
+                    icon:
+                        Icon(Icons.group_outlined, size: 16, color: p.copperInk),
+                    label: 'Team',
+                    onTap: () => _openTeam(context, ref, orgId, name),
                   ),
                 ),
               ],
-            ),
-          ],
+            ],
+          ),
         ],
       ),
     );
   }
+}
 
-  static String _fmtCredits(double v) =>
-      v == v.roundToDouble() ? v.round().toString() : v.toStringAsFixed(1);
+class _OrgMark extends StatelessWidget {
+  final double size;
+  const _OrgMark({this.size = 40});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = RefPalette.of(context);
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: p.bg2,
+        borderRadius: BorderRadius.circular(size * .3),
+      ),
+      child: Center(
+        child: HwIcon(HwIcons.building, size: size / 2, color: p.copperInk),
+      ),
+    );
+  }
+}
+
+class _OrgButton extends StatelessWidget {
+  final Widget? icon;
+  final String label;
+  final String? semantics;
+  final VoidCallback onTap;
+  const _OrgButton(
+      {this.icon, required this.label, this.semantics, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = RefPalette.of(context);
+    return Semantics(
+      container: true,
+      button: true,
+      label: semantics ?? label,
+      excludeSemantics: true,
+      onTap: onTap,
+      child: HwPress(
+        onTap: onTap,
+        child: Container(
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: BoxDecoration(
+            color: p.card2,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: p.line),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (icon != null) ...[icon!, const SizedBox(width: 6)],
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: p.ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// v7 `switchSheet`: every organization on the account, and Add organization.
+void _showSwitchSheet(
+    BuildContext context, WidgetRef ref, List<Map<String, dynamic>> all) {
+  final activeId = ref.read(authStateProvider).selectedOrgId;
+  final admin = ref.read(isPrimaryAdminProvider);
+  showHwSheet<void>(
+    context: context,
+    builder: (sheet) {
+      final p = RefPalette.of(sheet);
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Switch organization',
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w700,
+              color: p.ink,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'The app shows one organization at a time: its clients, units and '
+            'plan.',
+            style: TextStyle(fontSize: 12.5, height: 1.4, color: p.ink3),
+          ),
+          const SizedBox(height: HwSpace.s3),
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(
+                children: [
+                  for (final o in all)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: _OrgRow(
+                              org: o,
+                              active: o['id'].toString() == activeId,
+                              onTap: () {
+                                final id = o['id'].toString();
+                                Navigator.of(sheet).pop();
+                                if (id != activeId) {
+                                  _switchOrganization(
+                                      context, ref, id, _orgName(o));
+                                }
+                              },
+                            ),
+                          ),
+                          if (admin) ...[
+                            const SizedBox(width: 8),
+                            _OrgButton(
+                              label: 'Team',
+                              semantics: 'Team of ${_orgName(o)}',
+                              onTap: () {
+                                Navigator.of(sheet).pop();
+                                _openTeam(context, ref, o['id'].toString(),
+                                    _orgName(o));
+                              },
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          AddOrganizationButton(
+            onTap: () {
+              Navigator.of(sheet).pop();
+              _addOrganization(context, ref);
+            },
+          ),
+          HwSkipLink(label: 'Close', onTap: () => Navigator.of(sheet).pop()),
+        ],
+      );
+    },
+  );
+}
+
+class _OrgRow extends StatelessWidget {
+  final Map<String, dynamic> org;
+  final bool active;
+  final VoidCallback onTap;
+  const _OrgRow({required this.org, required this.active, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = RefPalette.of(context);
+    final description = (org['description'] ?? '').toString().trim();
+    return Semantics(
+      container: true,
+      button: true,
+      selected: active,
+      label: _orgName(org),
+      excludeSemantics: true,
+      onTap: onTap,
+      child: HwPress(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: p.card2,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+                color: active ? p.copper.withValues(alpha: .6) : p.line),
+          ),
+          child: Row(
+            children: [
+              const _OrgMark(size: 34),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _orgName(org),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: p.ink,
+                      ),
+                    ),
+                    if (description.isNotEmpty)
+                      Text(
+                        description,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: p.ink3),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (active)
+                Text(
+                  'Active',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: p.copperInk,
+                  ),
+                )
+              else
+                HwIcon(HwIcons.chev, size: 15, color: p.ink3),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -797,7 +1011,7 @@ class _AppearanceSection extends ConsumerWidget {
               HwCardHeader(
                 'Theme',
                 trailing: Text(
-                  'light is the default',
+                  'dark is the default',
                   style: TextStyle(fontSize: HwType.eyebrow, color: p.ink3),
                 ),
               ),
@@ -1049,9 +1263,9 @@ class _PlanSection extends ConsumerWidget {
     final p = RefPalette.of(context);
     final plan = ref.watch(currentPlanProvider).valueOrNull;
     final tokens = ref.watch(tokenBalanceProvider);
+    final orgName = ref.watch(authStateProvider).selectedOrgName;
 
-    // "Sports plan · $99/month" — the price when the plan carries one,
-    // otherwise the credits left.
+    // "Sports plan · $99/month · 27.5 credits left"
     final price = plan?.amount == null
         ? null
         : '${_currencySymbol(plan!.currency)}'
@@ -1059,10 +1273,8 @@ class _PlanSection extends ConsumerWidget {
             '${_perCycle(plan.billingCycle)}';
     final parts = <String>[
       if (plan != null) plan.name,
-      if (price != null)
-        price
-      else if (tokens != null)
-        '${tokens.round()} session credits left',
+      if (price != null) price,
+      if (tokens != null) '${_fmtCredits(tokens)} credits left',
     ];
 
     return Column(
@@ -1078,6 +1290,22 @@ class _PlanSection extends ConsumerWidget {
             onTap: () => context.push(RoutePaths.subscription),
           ),
         ),
+        // v7: a package plan's own details, one tap away.
+        if (plan?.isEnterprisePlan ?? false) ...[
+          const SizedBox(height: HwSpace.s3),
+          HwCard(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+            child: HwRow(
+              title: 'Enterprise package',
+              subtitle: [
+                if ((orgName ?? '').isNotEmpty) orgName!,
+                (orgName ?? '').isEmpty ? 'Package details' : 'package details',
+              ].join(' · '),
+              trailing: HwIcon(HwIcons.chev, size: 18, color: p.ink3),
+              onTap: () => showTokenDetailsSheet(context),
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -1104,12 +1332,14 @@ class _LibrarySection extends ConsumerWidget {
             subtitle: 'Stacks & protocols by session goal',
             onTap: () => context.go(RoutePaths.protocols),
           ),
+          if (_kShowRowsV7Dropped)
           _MoreRow(
             icon: HwIcons.bot,
             title: 'AI Hub',
             subtitle: 'Chat, reports & guided assessment',
             onTap: () => context.push(RoutePaths.ai),
           ),
+          if (_kShowRowsV7Dropped)
           _MoreRow(
             icon: HwIcons.clock,
             title: 'History',
@@ -1144,6 +1374,11 @@ Future<void> _openLink(BuildContext context, String url) async {
   }
 }
 
+/// v6 `91-more`: "Start here" shows until the help center is opened once.
+const _kLearnSeen = 'more_learn_seen';
+final _learnSeenProvider = StateProvider<bool>((ref) =>
+    ref.read(sharedPreferencesProvider).getBool(_kLearnSeen) ?? false);
+
 class _ResourcesSection extends ConsumerWidget {
   const _ResourcesSection();
 
@@ -1157,6 +1392,7 @@ class _ResourcesSection extends ConsumerWidget {
     final p = RefPalette.of(context);
     final clients = ref.watch(clientListProvider).valueOrNull;
     final leases = clients?.where((c) => c.isLeaseActive).length;
+    final seen = ref.watch(_learnSeenProvider);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1172,17 +1408,26 @@ class _ResourcesSection extends ConsumerWidget {
           ),
           // `.v5-start` — the highlighted "START HERE" row.
           Container(
-            margin: const EdgeInsets.symmetric(vertical: 4),
-            decoration: BoxDecoration(
-              color: p.bg2,
-              borderRadius: BorderRadius.circular(14),
-              border: Border(left: BorderSide(color: p.copper, width: 3)),
-            ),
+            margin: EdgeInsets.symmetric(vertical: seen ? 0 : 4),
+            clipBehavior: seen ? Clip.none : Clip.antiAlias,
+            foregroundDecoration: seen
+                ? null
+                : BoxDecoration(
+                    border:
+                        Border(left: BorderSide(color: p.copper, width: 3)),
+                  ),
+            decoration: seen
+                ? null
+                : BoxDecoration(
+                    color: p.copper.withValues(alpha: .13),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+            padding: EdgeInsets.symmetric(horizontal: seen ? 0 : 6),
             child: _MoreRow(
               icon: HwIcons.briefcase,
               title: 'Business & Educational Resources',
               subtitle: 'hydrawav3.com/help-center',
-              trailing: Row(
+              trailing: seen ? null : Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Container(
@@ -1206,7 +1451,11 @@ class _ResourcesSection extends ConsumerWidget {
                   HwIcon(HwIcons.chev, size: 18, color: p.ink3),
                 ],
               ),
-              onTap: () => _openLink(context, _helpCenter),
+              onTap: () {
+                ref.read(_learnSeenProvider.notifier).state = true;
+                ref.read(sharedPreferencesProvider).setBool(_kLearnSeen, true);
+                _openLink(context, _helpCenter);
+              },
             ),
           ),
           _MoreRow(
@@ -1215,6 +1464,7 @@ class _ResourcesSection extends ConsumerWidget {
             subtitle: 'hydrawav3.com/buy',
             onTap: () => _openLink(context, _buy),
           ),
+          if (_kShowRowsV7Dropped)
           _MoreRow(
             icon: HwIcons.chart,
             title: 'Rental Economics',
@@ -1224,11 +1474,11 @@ class _ResourcesSection extends ConsumerWidget {
           _MoreRow(
             icon: HwIcons.chart,
             material: Icons.attach_money_rounded,
-            title: 'Rent & Earn',
+            title: 'Client Rentals',
             subtitle: leases == null
-                ? 'Lease units to clients'
-                : '$leases active lease${leases == 1 ? '' : 's'} · '
-                    'lease units to clients',
+                ? 'Units you place with your clients'
+                : '$leases active rental${leases == 1 ? '' : 's'} · '
+                    'units you place with your clients',
             onTap: () => context.go(RoutePaths.users),
           ),
         ]),
@@ -1955,29 +2205,29 @@ class _DevicesSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const HwEyebrow('Devices'),
+        const HwEyebrow('Units'),
         HwCard(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
           child: HwRow(
             leading: Container(
-              width: 40,
-              height: 40,
+              width: 30,
+              height: 30,
               decoration: BoxDecoration(
                 gradient: p.sunGrad,
-                borderRadius: BorderRadius.circular(13),
+                shape: BoxShape.circle,
               ),
               child: const Center(
-                child: Text('〰',
-                    style: TextStyle(fontSize: HwType.md, color: Colors.white)),
+                child:
+                    HwIcon(HwIcons.wave, size: 18, color: Color(0xFF2B1D12)),
               ),
             ),
-            title: 'Device Center',
+            title: 'Unit Center',
             subtitle: total == 0
-                ? 'Scan, register, rename & Wi-Fi setup'
+                ? 'Scan, register and rename units'
                 : '$connected of $total units connected · scan, rename, '
-                    'Wi-Fi setup',
+                    'status',
             trailing: HwIcon(HwIcons.chev, size: 18, color: p.ink3),
-            // v6 `renderDevices` — the Device Center, not the Session Plan.
+            // v6 `renderDevices` — the Unit Center, not the Session Plan.
             onTap: () => context.push(RoutePaths.deviceRegister),
           ),
         ),
@@ -2025,6 +2275,7 @@ class _SessionDefaultsSection extends ConsumerWidget {
                 'per session anytime',
             onTap: () => _showMusicSheet(context, ref),
           ),
+          if (_kShowRowsV7Dropped)
           _MoreRow(
             icon: HwIcons.flask,
             title: 'Labs · Readiness Score',
@@ -2076,7 +2327,7 @@ class _SessionDefaultsSection extends ConsumerWidget {
                           // from cycles the same way the rest of the app
                           // does.
                           subtitle:
-                              '~${(proto.totalDurationSeconds / 60).round()} min',
+                              clockMss(proto.totalDurationSeconds),
                           trailing: proto.id == selected
                               ? const HwPill('Default', tone: HwPillTone.copper)
                               : null,
@@ -2166,6 +2417,14 @@ class _SupportSection extends ConsumerWidget {
       children: [
         const HwEyebrow('Settings & support'),
         HwRowGroup(children: [
+          // v7 TR-tour: replay the tour any time.
+          _MoreRow(
+            key: tourKey('more.replay'),
+            icon: HwIcons.replay,
+            title: 'Replay the app tour',
+            subtitle: 'The ten things you will use most · 2 min',
+            onTap: () => startAppTourFrom(context),
+          ),
           _MoreRow(
             icon: HwIcons.guest,
             tintIcon: false,
@@ -2182,7 +2441,7 @@ class _SupportSection extends ConsumerWidget {
           _MoreRow(
             icon: HwIcons.bell,
             title: 'Notifications',
-            subtitle: 'Session, lease & report alerts',
+            subtitle: 'Session, rental & report alerts',
             trailing: unread > 0
                 ? HwPill('$unread new', tone: HwPillTone.low)
                 : HwIcon(HwIcons.chev, size: 18, color: p.ink3),
@@ -2191,7 +2450,7 @@ class _SupportSection extends ConsumerWidget {
           _MoreRow(
             icon: HwIcons.doc,
             title: 'Warranty',
-            subtitle: 'Coverage status for your devices',
+            subtitle: 'Coverage status for your units',
             onTap: () => context.push(RoutePaths.warranty),
           ),
           // The spec keeps privacy, help centre and credits behind one row —
@@ -2224,11 +2483,9 @@ class _ComingOnlineSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // The spec carries a 20px emoji in the leading slot (app.js:1970) — it is
-    // what makes this group read like the others rather than a bare list.
+    final p = RefPalette.of(context);
     const items = [
       (
-        '🫁',
         'Breath Sync + Endurance Breathing',
         'Breathing-led protocols: the pacer becomes primary in live sessions.'
       ),
@@ -2243,9 +2500,9 @@ class _ComingOnlineSection extends StatelessWidget {
             for (final item in items)
               // Non-interactive by design — these are a roadmap, not rows.
               HwRow(
-                leading: Text(item.$1, style: const TextStyle(fontSize: 20)),
-                title: item.$2,
-                subtitle: item.$3,
+                leading: HwIcon(HwIcons.wind, size: 19, color: p.copperInk),
+                title: item.$1,
+                subtitle: item.$2,
               ),
           ],
         ),
@@ -2341,6 +2598,7 @@ class _MoreRow extends StatelessWidget {
   final IconData? material;
 
   const _MoreRow({
+    super.key,
     required this.icon,
     this.material,
     required this.title,

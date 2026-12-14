@@ -110,7 +110,7 @@ void main() {
       await settle(tester);
       expect(find.text('Unit 1 · protocol'), findsOneWidget);
       expect(find.text('SELECTED'), findsOneWidget);
-      expect(find.textContaining('Deep Relaxation  ·  20 min', findRichText: true),
+      expect(find.textContaining('Deep Relaxation  ·  20:00', findRichText: true),
           findsOneWidget);
       await tester.ensureVisible(find.text('Calm'));
       await tester.pump();

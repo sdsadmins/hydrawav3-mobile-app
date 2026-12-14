@@ -117,11 +117,17 @@ class _LiveDialState extends State<LiveDial> with TickerProviderStateMixin {
   // One 12s loop drives three ripples offset by 4s each — `rySesDRip`
   // slowed from 9s on request.
   late final AnimationController _ripple =
-      AnimationController(vsync: this, duration: const Duration(seconds: 12));
+      AnimationController(
+          vsync: this,
+          duration: const Duration(seconds: 12),
+          animationBehavior: AnimationBehavior.preserve);
 
   // Pad marks breathe while the pads work (`v5lMod`, 3s).
   late final AnimationController _pulse =
-      AnimationController(vsync: this, duration: const Duration(seconds: 3));
+      AnimationController(
+          vsync: this,
+          duration: const Duration(seconds: 3),
+          animationBehavior: AnimationBehavior.preserve);
 
   // First paint: the ring settles in and the time counts in (`v5sDialIn`).
   late final AnimationController _enter = AnimationController(
@@ -133,13 +139,14 @@ class _LiveDialState extends State<LiveDial> with TickerProviderStateMixin {
   static bool _lit(PadTone t) => t == PadTone.sun || t == PadTone.moon;
 
   void _sync() {
-    final ripple = widget.running && !_still;
+    // v7.3 `KP-dial`: the ripples and the pad marks always run, even when the
+    // phone asks for less motion.
+    final ripple = widget.running;
     if (ripple && !_ripple.isAnimating) _ripple.repeat();
     if (!ripple && _ripple.isAnimating) _ripple.stop();
     // Breathe only while at least one mark is actually lit (red or blue).
     final pulse = widget.padsWorking &&
         widget.running &&
-        !_still &&
         (_lit(widget.sun) || _lit(widget.moon));
     if (pulse && !_pulse.isAnimating) _pulse.repeat();
     if (!pulse && _pulse.isAnimating) {
@@ -170,7 +177,7 @@ class _LiveDialState extends State<LiveDial> with TickerProviderStateMixin {
         alignment: Alignment.center,
         children: [
           // Ripples — drawn outside the dial's own box, clipped by the card.
-          if (widget.running && !_still)
+          if (widget.running)
             Positioned.fill(
               child: IgnorePointer(
                 child: AnimatedBuilder(

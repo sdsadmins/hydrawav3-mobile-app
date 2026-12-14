@@ -35,7 +35,12 @@ class HwIcons {
   static const String target = '$_d/target.svg';
   static const String chart = '$_d/chart.svg';
   static const String clock = '$_d/clock.svg';
+  static const String search = '$_d/search.svg';
   static const String star = '$_d/star.svg';
+  static const String sparkle = '$_d/sparkle.svg';
+
+  /// Circular arrow back to the start — v7 `.kw-views` reset button.
+  static const String resetView = '$_d/reset_view.svg';
   static const String flask = '$_d/flask.svg';
   static const String book = '$_d/book.svg';
   static const String phone = '$_d/phone.svg';
@@ -44,6 +49,37 @@ class HwIcons {
   static const String drag = '$_d/drag.svg';
   static const String x = '$_d/x.svg';
   static const String drop = '$_d/drop.svg';
+
+  /// v7 protocol mark (LM-protoicon): a water drop with a wave through it.
+  /// Every protocol row uses it; [flask] stays for measurements (Labs).
+  static const String proto = '$_d/proto.svg';
+
+  /// v7 Hub help "?" (TR-tour) and the sticky bar's back-to-top arrow.
+  static const String help = '$_d/help.svg';
+  static const String wind = '$_d/wind.svg';
+  static const String replay = '$_d/replay.svg';
+  static const String brandMark = '$_d/brand_mark.svg';
+  static const String expand = '$_d/expand.svg';
+  static const String swap = '$_d/pad_swap.svg';
+
+  /// v7 J5 `.v7p-advsp`: the six sport marks on the Pad Placement Assistant
+  /// button (detail strokes at .55, as in the prototype).
+  static const List<String> sportMarks = [
+    '$_d/sport_football.svg',
+    '$_d/sport_basketball.svg',
+    '$_d/sport_volleyball.svg',
+    '$_d/sport_soccer.svg',
+    '$_d/sport_hockey.svg',
+    '$_d/sport_tennis.svg',
+  ];
+  static const String arrowUp = '$_d/arrow_up.svg';
+
+  /// v7 Pad Placements (`IC.pads`), its Mirror button and the Sun / Moon pad
+  /// row marks.
+  static const String pads = '$_d/pads.svg';
+  static const String mirror = '$_d/mirror.svg';
+  static const String padSun = '$_d/pad_sun.svg';
+  static const String padMoon = '$_d/pad_moon.svg';
 
   /// House with a wave line — the v6 "Lease a Device" mark (`IC.home2`).
   static const String home2 = '$_d/home2.svg';

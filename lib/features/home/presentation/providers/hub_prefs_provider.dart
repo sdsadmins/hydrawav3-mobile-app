@@ -10,16 +10,29 @@ import '../../../protocols/presentation/providers/protocol_provider.dart';
 /// The Hub's customizable module stack — the v6 prototype's `HUB_MODULES`
 /// (hydrawav3-app `hydrawav3-pro-v6.html`, v4 redesign layer + v5 `10-hub.js`).
 ///
-/// Declaration order is the default Hub order.
+/// Declaration order is the default Hub order (v7 E0 `ORDER`: Quick Start,
+/// Pad Placements, Protocols, Game Prep, Usage). v7 drops Recovery, Athlete,
+/// Learn and Lease from the Hub (E0 `GONE`); they stay here, hidden by
+/// default, so Customize Hub can still bring them back.
 enum HubModule {
   quick,
-  recovery,
-  athlete,
+  pads,
+  protocols,
   gameprep,
   usage,
+  recovery,
+  athlete,
   learn,
   lease,
 }
+
+/// Modules v7 removes from the default Hub (E0 `GONE`).
+const Set<HubModule> kHubHiddenByDefault = {
+  HubModule.recovery,
+  HubModule.athlete,
+  HubModule.learn,
+  HubModule.lease,
+};
 
 /// Per-widget size from Customize Hub (v5 `SIZES`): a compact one-line row, a
 /// condensed card, or the full widget. Every v6 module is resizable.
@@ -38,7 +51,8 @@ class HubLayout {
     this.hidden = const {},
   });
 
-  static const HubLayout initial = HubLayout(order: HubModule.values);
+  static const HubLayout initial =
+      HubLayout(order: HubModule.values, hidden: kHubHiddenByDefault);
 
   List<HubModule> get visible =>
       order.where((m) => !hidden.contains(m)).toList();
@@ -90,6 +104,11 @@ class HubLayout {
     // at the bottom), so a new Hub card shows up where it belongs.
     for (final m in HubModule.values) {
       if (order.contains(m) || hidden.contains(m)) continue;
+      if (kHubHiddenByDefault.contains(m)) {
+        hidden.add(m);
+        order.add(m);
+        continue;
+      }
       final before = m.index == 0 ? null : HubModule.values[m.index - 1];
       final at = before == null ? -1 : order.indexOf(before);
       at < 0 ? order.add(m) : order.insert(at + 1, m);
@@ -113,9 +132,9 @@ final hubLayoutProvider =
 });
 
 class HubLayoutNotifier extends StateNotifier<HubLayout> {
-  // v6 changed the module set entirely, so it gets a fresh key rather than
-  // inheriting a layout whose every entry would be dropped anyway.
-  static const _key = 'hub_layout_v6';
+  // v7 changed the default Hub (new order, four modules hidden), so it gets a
+  // fresh key: everyone starts from the v7 layout.
+  static const _key = 'hub_layout_v7';
   final SharedPreferences _prefs;
 
   HubLayoutNotifier(this._prefs) : super(HubLayout.initial) {
@@ -165,13 +184,14 @@ class HubLayoutNotifier extends StateNotifier<HubLayout> {
 /// Whether the Hub is in customize mode. Session-scoped, never persisted.
 final hubEditModeProvider = StateProvider<bool>((ref) => false);
 
-/// The order the Hub renders in: the saved layout, except that on game day
-/// Game Prep leads (without being written into the practitioner's layout,
-/// and not while customizing).
+/// The order the Hub renders in: the saved layout, except that Game Prep only
+/// shows on game day, and then leads (v7 G3-gamemode). Neither is written
+/// into the practitioner's layout, and customizing shows everything.
 final hubOrderProvider = Provider<List<HubModule>>((ref) {
   final visible = ref.watch(hubLayoutProvider).visible;
-  if (!ref.watch(gameDayActiveProvider) || ref.watch(hubEditModeProvider)) {
-    return visible;
+  if (ref.watch(hubEditModeProvider)) return visible;
+  if (!ref.watch(gameDayActiveProvider)) {
+    return visible.where((m) => m != HubModule.gameprep).toList();
   }
   if (!visible.contains(HubModule.gameprep)) return visible;
   return [
@@ -262,9 +282,13 @@ class UsageWindowNotifier extends StateNotifier<UsageWindow> {
 /// Units armed on the Hub's Quick Start card (BLE device ids).
 ///
 /// Null until the practitioner touches the list — while null, the card arms
-/// the first free connected unit on its own (v4 `v4AutoArm`), so one tap on
-/// Start Now is enough in the common single-unit case.
+/// every free connected unit (v5 `armAll`).
 final hubQuickStartUnitsProvider = StateProvider<Set<String>?>((ref) => null);
+
+/// Units the Quick Start list already showed when the practitioner last
+/// touched it. A unit that connects later is armed once on arrival (v5
+/// `armAll` arms each newly seen unit), without undoing their choices.
+final hubQuickSeenUnitsProvider = StateProvider<Set<String>>((ref) => {});
 
 // ---------------------------------------------------------------------------
 // Session defaults (More → Session defaults, read by the Hub's Quick Start)

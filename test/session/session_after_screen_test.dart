@@ -62,6 +62,9 @@ void main() {
     WidgetTester tester, {
     bool stoppedEarly = false,
   }) async {
+    tester.view.physicalSize = const Size(800, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     final container = ProviderContainer(
@@ -186,5 +189,46 @@ void main() {
         container.read(pendingOutcomesProvider.notifier).getById('session-1')?.answers;
     expect(answers?.answersByProtocol, isEmpty);
     expect(answers?.notes, 'Stopped on request.');
+  });
+
+  PendingSessionOutcome other(String id, String? client, {int after = 5}) {
+    final j = pending().toJson()
+      ..['sessionId'] = id
+      ..['deviceIds'] = ['unit-$id']
+      ..['protocolNamesByDeviceId'] = {
+        'unit-$id': [protocolName],
+      }
+      ..['createdAt'] =
+          DateTime(2026, 8, 1).add(Duration(seconds: after)).toIso8601String();
+    client == null ? j.remove('clientId') : j['clientId'] = client;
+    return PendingSessionOutcome.fromJson(j);
+  }
+
+  testWidgets('one person on 3 units: one check-in, answers on all 3',
+      (tester) async {
+    final container = await pumpScreen(tester);
+    final q = container.read(pendingOutcomesProvider.notifier);
+    await q.enqueue(other('b', 'client-1'));
+    await q.enqueue(other('c', 'client-1'));
+    await q.enqueue(other('someone-else', 'client-2'));
+    await q.enqueue(other('guest', null));
+    await q.enqueue(other('later', 'client-1', after: 300));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('on 3 units'), findsOneWidget);
+    expect(find.text('2 questions'), findsOneWidget);
+
+    await tester.tap(find.text('fd'));
+    await tester.pump();
+    await tester.ensureVisible(find.text('DONE (1 LEFT)'));
+    await leaveScreen(tester);
+
+    for (final id in ['session-1', 'b', 'c']) {
+      final got = q.getById(id)!.answers!.answersByProtocol[protocolName]!;
+      expect(got.single.answer, 'fd', reason: id);
+    }
+    for (final id in ['someone-else', 'guest', 'later']) {
+      expect(q.getById(id)!.answers, isNull, reason: id);
+    }
   });
 }

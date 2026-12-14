@@ -190,6 +190,39 @@ class BleConnector {
     }
   }
 
+  /// The unit's answer to a new name: `{"mac":"…"}` and nothing else. Status
+  /// and device-info frames carry more fields, so they never match.
+  static final RegExp _renameAck =
+      RegExp(r'^\{\s*"mac"\s*:\s*"[0-9A-Fa-f:]*"?\s*\}?$');
+
+  static bool isRenameAck(List<int> value) => _renameAck.hasMatch(utf8
+      .decode(value, allowMalformed: true)
+      .replaceAll('\u0000', '')
+      .trim());
+
+  /// Runs [write] and waits for the unit to confirm the new name. Listening
+  /// starts before the write, so a quick answer isn't missed.
+  Future<bool> confirmRename(
+    String deviceId,
+    Future<bool> Function() write, {
+    Duration timeout = const Duration(seconds: 6),
+  }) async {
+    final answered = Completer<bool>();
+    final sub = notifications.listen((n) {
+      if (n.deviceId != deviceId || answered.isCompleted) return;
+      if (isRenameAck(n.value)) answered.complete(true);
+    });
+    try {
+      if (!await write()) return false;
+      return await answered.future.timeout(timeout, onTimeout: () {
+        appLogger.w('BLE: no rename confirmation from $deviceId');
+        return false;
+      });
+    } finally {
+      await sub.cancel();
+    }
+  }
+
   /// Wait for a specific lease acknowledgement from firmware.
   ///
   /// Unlike [waitForConfigAck] (which accepts any non-empty notify frame), this
@@ -571,6 +604,19 @@ class BleConnector {
     if (!_manualDisconnects.remove(deviceId)) return;
     _reconnectAttempts.remove(deviceId);
     appLogger.i('BLE: auto-reconnect suppression cleared for $deviceId');
+  }
+
+  /// Signal strength of a connected unit in dBm (the Hub's signal bars).
+  /// A radio-level read on the phone — nothing is written to the unit. Null
+  /// when it isn't connected or the read fails.
+  Future<int?> readRssi(String deviceId) async {
+    final device = _connectedDevices[deviceId];
+    if (device == null) return null;
+    try {
+      return await device.readRssi(timeout: 4);
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Disconnect a specific device.

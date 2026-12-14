@@ -257,6 +257,11 @@ final sessionCoachRunProvider = StateProvider<SessionCoachRun?>((ref) => null);
 /// reopen at placement. The coach clears it once handled.
 final coachRestoreRequestProvider = StateProvider<String?>((ref) => null);
 
+/// The Assistant's plan for several people ("Set these up"): one plan per
+/// unit. Only those units stay on; who is on each is already set.
+final assistantPlanRequestProvider =
+    StateProvider<List<CoachPlanRecord>?>((ref) => null);
+
 /// Set when a saved history row asks Session Coach to reopen that exact plan.
 final coachHistoryRestoreRequestProvider =
     StateProvider<CoachPlanRecord?>((ref) => null);

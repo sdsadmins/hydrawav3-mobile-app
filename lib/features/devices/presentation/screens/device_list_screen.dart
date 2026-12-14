@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../../../tour/app_tour.dart'
+    show setTourAction, startPageTour, tourKey;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -12,6 +14,7 @@ import '../../../../core/constants/theme_constants.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/storage/local_db.dart';
 import '../../../../core/theme/widgets/premium.dart';
+import '../../../../core/theme/widgets/hw_icon.dart';
 import '../../../../core/utils/extensions.dart';
 import '../../../advanced_settings/domain/advanced_settings_model.dart';
 import '../../../ble/data/ble_repository.dart';
@@ -27,17 +30,23 @@ import '../../../devices/presentation/providers/wifi_devices_provider.dart';
 import '../../../home/presentation/providers/hub_prefs_provider.dart';
 import '../../../../core/theme/widgets/hw_tablet.dart';
 import '../widgets/plan_sheet.dart';
+import '../widgets/auto_connect_nudge.dart';
+import '../widgets/unit_rename_sheet.dart';
+import '../../../ble/data/unit_names.dart';
 import '../widgets/continue_last_protocol.dart';
 import '../widgets/device_center_widgets.dart'
     show SignalBars, signalOf, unitRssiProvider;
-import '../../../session_coach/presentation/widgets/session_coach_card.dart';
 import '../../../session_coach/data/coach_plan_store.dart';
+import '../../../session_coach/data/session_coach_repository.dart';
+import '../../../session_coach/domain/session_coach_models.dart';
+import '../../../home/presentation/widgets/hub_modules.dart'
+    show SessionUnitPadPlan;
+import '../providers/session_plan_provider.dart';
+import '../widgets/session_client_row.dart';
 import '../widgets/session_plan_widgets.dart';
 import '../../../musics/services/session_music_controller.dart';
 import '../widgets/session_music_card.dart' show showSessionMusicPicker;
 import 'package:flutter_svg/flutter_svg.dart';
-import '../../../devices/presentation/widgets/players_section.dart';
-import '../../../devices/presentation/widgets/find_pad_placements_card.dart';
 import '../../../devices/presentation/widgets/session_music_card.dart';
 import '../../../devices/presentation/widgets/scan_units_section.dart';
 import '../../../devices/presentation/widgets/ref_palette.dart';
@@ -58,7 +67,6 @@ import '../../../session/services/protocol_plus_controller.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../payments/presentation/providers/token_balance_provider.dart';
 import '../../../payments/presentation/widgets/plan_locked_sheet.dart';
-import '../../../payments/presentation/widgets/token_balance_badge.dart';
 
 final pairedDevicesProvider = StreamProvider((ref) {
   return ref.read(bleRepositoryProvider).watchPairedDevices();
@@ -132,6 +140,13 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
   bool _didInitializeAutoScan = false;
   bool _isSeedingDefaultProtocol = false;
 
+  /// Current units (device id → MAC), refreshed every build: what a saved
+  /// plan's units are matched against when it is restored.
+  Map<String, String> _unitMacs = const {};
+
+  /// Device id → name, for the restore messages and the Load card.
+  Map<String, String> _unitNames = const {};
+
   /// Held so [dispose] can stop a music preview (ref isn't usable there).
   late final SessionMusicController _music =
       ref.read(sessionMusicControllerProvider.notifier);
@@ -140,6 +155,10 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
   void initState() {
     super.initState();
     _music; // resolve while ref is usable
+    // The Session page guide (?) opens the first unit's pad placement for
+    // two steps and puts the card back as it was afterwards.
+    setTourAction('session.open', _tourOpenUnit);
+    setTourAction('session.close', _tourCloseUnit);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _initializeAutoScan();
       // Ensure the token balance feed is running for the header chip.
@@ -151,6 +170,234 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
         // elsewhere (web / another phone) show as "In use" here. Idempotent.
         ref.read(liveSessionsProvider.notifier).start(orgId);
       }
+      // A restore (Hub "Use this option", History repeat, Game Prep START)
+      // that landed before this screen was built.
+      final pending = ref.read(coachRestoreRequestProvider);
+      if (pending != null) unawaited(_restoreForClient(pending));
+      final plan = ref.read(coachHistoryRestoreRequestProvider);
+      if (plan != null) _restoreHistoryPlan();
+      _applyAssistantPlan();
+      // "Another practitioner uses the app", once the page has settled.
+      Future<void>.delayed(const Duration(milliseconds: 900), () {
+        if (mounted) unawaited(maybeAskAutoConnect(context, ref));
+      });
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // v7 per-unit planning: restore, Reset, the SUPPORT goal, rename.
+  // ---------------------------------------------------------------------
+
+  String? _unitForSaved(String saved) {
+    final n = saved.trim().toUpperCase();
+    for (final e in _unitMacs.entries) {
+      if (e.key == saved || e.value.trim().toUpperCase() == n) return e.key;
+    }
+    return null;
+  }
+
+  /// Puts each set of a saved plan on ITS OWN unit (matched by id or MAC):
+  /// protocol, advanced settings, start delay and the unit's pad plan. A
+  /// per-unit restore, never one plan written to many. Returns how many
+  /// units were set.
+  Future<int> _applyCoachPlan(CoachPlanRecord plan) async {
+    if ((plan.goal == kSupportActivation || plan.goal == kSupportRecovery) &&
+        ref.read(sessionGoalProvider) != plan.goal) {
+      ref.read(sessionGoalProvider.notifier).set(plan.goal);
+    }
+    var n = 0;
+    final plans = {...ref.read(unitPadPlansProvider)};
+    for (final set in [...plan.sets]
+      ..sort((a, b) => a.index.compareTo(b.index))) {
+      final saved = set.unitId;
+      final protocolId = set.protocolId;
+      if (saved == null || protocolId == null) continue;
+      final id = _unitForSaved(saved);
+      if (id == null) continue;
+      if (!await _applyProtocolToDevice(id, protocolId)) continue;
+      if (!mounted) return n;
+      final settings = set.advancedSettings;
+      if (settings != null) _applySavedAdvancedSettings(id, settings);
+      _setStartDelay(id, set.startAt);
+      plans[id] = UnitPadPlan(
+        coachId: plan.run?.sessionCoachId ?? '',
+        bodyPartId: plan.bodyPartId,
+        bodyPartName: plan.bodyPartName,
+        goal: plan.goal,
+        option: set.index,
+        setId: set.setId ?? '',
+        setName: set.name ?? '',
+        protocolId: protocolId,
+        protocolName: set.protocolName ?? '',
+      );
+      n++;
+    }
+    ref.read(unitPadPlansProvider.notifier).state = plans;
+    return n;
+  }
+
+  /// Hub "Use this option", History "repeat", the Load card.
+  void _restoreHistoryPlan() {
+    final plan = ref.read(coachHistoryRestoreRequestProvider);
+    ref.read(coachHistoryRestoreRequestProvider.notifier).state = null;
+    if (plan == null) return;
+    unawaited(() async {
+      final n = await _applyCoachPlan(plan);
+      if (!mounted) return;
+      // the Hub hand-off shows its own message
+      if (plan.sets.length == 1 && n == 1) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+        content: Text(n > 0
+            ? 'Loaded on $n unit${n == 1 ? '' : 's'}. Change anything on the '
+                'cards.'
+            : 'Connect the units from that session to load it.'),
+        duration: const Duration(seconds: 3),
+      ));
+    }());
+  }
+
+  /// The Assistant's plan for several people: each unit takes its own line,
+  /// and units outside the plan are switched off.
+  void _applyAssistantPlan() {
+    final plans = ref.read(assistantPlanRequestProvider);
+    if (plans == null) return;
+    ref.read(assistantPlanRequestProvider.notifier).state = null;
+    final mine = {
+      for (final p in plans)
+        for (final s in p.sets)
+          if (s.unitId != null) s.unitId!,
+    };
+    for (final id in {..._runDeviceIds, ..._unitMacs.keys}) {
+      _setDeviceIncluded(id, mine.contains(id));
+    }
+    unawaited(() async {
+      var n = 0;
+      for (final p in plans) {
+        n += await _applyCoachPlan(p);
+        if (!mounted) return;
+      }
+      ScaffoldMessenger.maybeOf(context)
+        ?..clearSnackBars()
+        ..showSnackBar(SnackBar(
+          content: Text(n == 0
+              ? 'Connect the units first, then set them up again.'
+              : '$n unit${n == 1 ? '' : 's'} set. Press Start when ready.'),
+          duration: const Duration(seconds: 3),
+        ));
+    }());
+  }
+
+  /// Game Prep START: this client's last plan, this phone's copy first,
+  /// then the server's.
+  Future<void> _restoreForClient(String clientId) async {
+    ref.read(coachRestoreRequestProvider.notifier).state = null;
+    final org = ref.read(authStateProvider).selectedOrgId ?? 'org';
+    final local = ref.read(coachPlanStoreProvider).load(org, clientId);
+    CoachPlanRecord? plan = local;
+    try {
+      plan = await ref
+              .read(sessionCoachRepositoryProvider)
+              .recentPlan(clientId) ??
+          local;
+    } catch (_) {
+      if (local == null && mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
+          content: Text("Couldn't load their saved setup. Check the "
+              'connection.'),
+        ));
+      }
+    }
+    if (plan == null || !mounted) return;
+    final n = await _applyCoachPlan(plan);
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+      content: Text(n > 0
+          ? 'Loaded their last setup. Change anything.'
+          : 'Connect the units from their last session to load it.'),
+      duration: const Duration(seconds: 3),
+    ));
+  }
+
+  /// Reset / Clear this unit: drops its plan and its picked protocol, so it
+  /// goes back to the default for the session's goal.
+  void _resetUnit(String deviceId) {
+    ref.read(unitPadPlansProvider.notifier).update((m) => {...m}..remove(deviceId));
+    ref.read(unitPadAreaProvider.notifier).update((m) => {...m}..remove(deviceId));
+    ref
+        .read(selectedProtocolIdByDeviceProvider.notifier)
+        .update((m) => {...m}..remove(deviceId));
+    setState(() {
+      _protocolIdByDeviceId.remove(deviceId);
+      _selectedProtocolByDeviceId.remove(deviceId);
+      _settingsByDeviceId.remove(deviceId);
+      _showAdvancedByDeviceId.remove(deviceId);
+    });
+  }
+
+  /// "Reset all units?": every unit with a plan or a picked protocol.
+  Future<void> _confirmResetAll(List<String> deviceIds) async {
+    final plans = ref.read(unitPadPlansProvider);
+    final picked = ref.read(selectedProtocolIdByDeviceProvider);
+    final ids = [
+      for (final id in deviceIds)
+        if (plans.containsKey(id) || picked.containsKey(id)) id,
+    ];
+    final messenger = ScaffoldMessenger.of(context);
+    if (ids.isEmpty) {
+      messenger
+        ..clearSnackBars()
+        ..showSnackBar(const SnackBar(
+            content: Text('Nothing to reset: no unit has a plan')));
+      return;
+    }
+    final names = ids.map((id) => _unitNames[id] ?? 'Unit').join(', ');
+    final ok = await showPlanSheet<bool>(
+      context,
+      title: 'Reset all units?',
+      subtitle: 'Clears the body area, option and protocol on ${ids.length} '
+          'unit${ids.length == 1 ? '' : 's'} ($names). Each goes back to the '
+          'default protocol.',
+      builder: (sheet) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          PlanPrimaryButton(
+            label: 'Reset all units',
+            onTap: () => Navigator.of(sheet).pop(true),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(sheet).pop(false),
+            child: const Text('Cancel'),
+          ),
+          const SizedBox(height: 8),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    for (final id in ids) {
+      _resetUnit(id);
+    }
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(
+          content: Text(
+              'All ${ids.length} unit${ids.length == 1 ? '' : 's'} reset')));
+  }
+
+  /// The SUPPORT switch: units nobody picked a protocol on take the new
+  /// goal's default.
+  void _setGoal(String goal) {
+    if (ref.read(sessionGoalProvider) == goal) return;
+    HapticFeedback.selectionClick();
+    ref.read(sessionGoalProvider.notifier).set(goal);
+    final picked = ref.read(selectedProtocolIdByDeviceProvider);
+    setState(() {
+      for (final id in [..._protocolIdByDeviceId.keys]) {
+        if (picked.containsKey(id)) continue;
+        _protocolIdByDeviceId.remove(id);
+        _selectedProtocolByDeviceId.remove(id);
+        _settingsByDeviceId.remove(id);
+      }
     });
   }
 
@@ -160,7 +407,30 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
     // preview. Starting a session opens it on top of Setup, so the music
     // carries on into the session.
     unawaited(_music.stopPreview());
+    setTourAction('session.open', null);
+    setTourAction('session.close', null);
     super.dispose();
+  }
+
+  /// First unit on the page (the guide's "Each unit" / pad placement steps).
+  String? _tourFirstUnit;
+  String? _tourPrevOpen;
+  bool _tourOpened = false;
+
+  Future<void> _tourOpenUnit() async {
+    final id = _tourFirstUnit;
+    if (!mounted || id == null) return;
+    if (!_tourOpened) {
+      _tourPrevOpen = ref.read(openUnitCardProvider);
+      _tourOpened = true;
+    }
+    ref.read(openUnitCardProvider.notifier).state = id;
+  }
+
+  Future<void> _tourCloseUnit() async {
+    if (!mounted || !_tourOpened) return;
+    _tourOpened = false;
+    ref.read(openUnitCardProvider.notifier).state = _tourPrevOpen;
   }
 
   void _initializeAutoScan() {
@@ -495,6 +765,73 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
     return null;
   }
 
+  static bool _fitsGoal(ProtocolSelectionOption p, String goal) {
+    final name = p.templateName.toLowerCase();
+    final tag = (p.goalTagName ?? '').toLowerCase();
+    if (goal == kSupportActivation) {
+      return name.contains('activation') ||
+          tag.contains('activ') ||
+          tag.contains('perform');
+    }
+    return name.contains('recovery') || tag.contains('recover');
+  }
+
+  /// The goal's own default: a protocol named for it, else one tagged for it.
+  static ProtocolSelectionOption? _goalDefault(
+      List<ProtocolSelectionOption> unlocked, String goal) {
+    final word = goal == kSupportActivation ? 'activation' : 'recovery';
+    return unlocked
+            .where((p) => p.templateName.toLowerCase().contains(word))
+            .firstOrNull ??
+        unlocked.where((p) => _fitsGoal(p, goal)).firstOrNull;
+  }
+
+  /// The intake's Session Coach record, rebuilt from the units' own plans.
+  /// One intake carries one body part, so the group (coach · body part ·
+  /// goal) on the most units is sent. Only units whose plan matches what
+  /// they run count.
+  SessionCoachRun? _runFromPlans(List<SessionDeviceSelection> selections) {
+    final plans = ref.read(unitPadPlansProvider);
+    final groups = <String, List<(SessionDeviceSelection, UnitPadPlan)>>{};
+    for (final sel in selections) {
+      final plan = plans[sel.deviceId];
+      if (plan == null ||
+          plan.coachId.isEmpty ||
+          plan.protocolId != sel.protocol.id) {
+        continue;
+      }
+      groups
+          .putIfAbsent('${plan.coachId}|${plan.bodyPartId}|${plan.goal}',
+              () => [])
+          .add((sel, plan));
+    }
+    if (groups.isEmpty) return null;
+    final best = groups.values
+        .reduce((a, b) => b.length > a.length ? b : a);
+    final first = best.first.$2;
+    final run = SessionCoachRun(
+      sessionCoachId: first.coachId,
+      bodyPartId: first.bodyPartId,
+      bodyPartName: first.bodyPartName,
+      supportType: first.goal,
+      sets: [
+        for (final (sel, plan) in best)
+          SessionCoachRunSet(
+            index: plan.option,
+            setId: plan.setId,
+            name: plan.setName,
+            protocolId: plan.protocolId,
+            protocolName: plan.protocolName.isNotEmpty
+                ? plan.protocolName
+                : sel.protocol.templateName,
+            macAddress: sel.macAddress ?? sel.deviceId,
+            startDelay: sel.advanced.startDelay,
+          ),
+      ],
+    );
+    return run.isValid ? run : null;
+  }
+
   Future<void> _seedDefaultProtocolForDevices({
     required List<String> deviceIds,
     required List<ProtocolSelectionOption> protocols,
@@ -539,8 +876,19 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
     final settingsDefault = settingsDefaultId == null
         ? null
         : unlocked.where((p) => p.id == settingsDefaultId).firstOrNull;
-    final defaultProtocol = settingsDefault ??
-        _findDefaultProtocolOption(unlocked) ??
+    // v7 SUPPORT switch: the default follows the session's goal. The
+    // Settings default still wins when it fits the goal.
+    final goal = ref.read(sessionGoalProvider);
+    final hardDefault = _findDefaultProtocolOption(unlocked);
+    final defaultProtocol = (settingsDefault != null &&
+                _fitsGoal(settingsDefault, goal)
+            ? settingsDefault
+            : null) ??
+        (goal == kSupportActivation
+            ? _goalDefault(unlocked, goal)
+            : (hardDefault ?? _goalDefault(unlocked, goal))) ??
+        settingsDefault ??
+        hardDefault ??
         unlocked.firstOrNull;
     // Restore each device's previously PICKED protocol (persisted across
     // navigation) and only fall back to the default when it was never chosen
@@ -596,7 +944,21 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
       unitName: unitName,
     );
     if (!mounted || picked == null) return;
-    await _applyProtocolToDevice(deviceId, picked);
+    final ok = await _applyProtocolToDevice(deviceId, picked);
+    if (!ok || !mounted) return;
+    // a planned unit keeps its pads; the protocol becomes this unit's pick
+    final plan = ref.read(unitPadPlansProvider)[deviceId];
+    if (plan != null && plan.protocolId != picked) {
+      ref.read(unitPadPlansProvider.notifier).update((m) => {
+            ...m,
+            deviceId: plan.copyWith(
+              protocolId: picked,
+              protocolName:
+                  _selectedProtocolByDeviceId[deviceId]?.templateName ?? '',
+              kind: 'pick',
+            ),
+          });
+    }
   }
 
   /// Puts [protocolId] on one unit exactly as the unit's protocol picker does
@@ -788,50 +1150,67 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
           (clientMode == ClientMode.client || sessionType == SessionType.guided)
               ? ref.read(guidedAssessmentProvider)
               : null;
-      final coachRun = ref.read(sessionCoachRunProvider);
-      final sessionCoach = coachRun?.copyWith(
-        sets: coachRun.sets
-            .where((set) => selections.any((selection) =>
-                (selection.macAddress ?? selection.deviceId) ==
-                    set.macAddress &&
-                selection.protocol.id == set.protocolId))
-            .toList(),
-      );
-      if (sessionCoach != null &&
-          clientMode == ClientMode.client &&
-          selectedClient != null) {
-        final plan = CoachPlanRecord.fromRun(
-          sessionCoach,
-          advancedSettingsByMac: {
-            for (final selection in selections)
-              if (selection.macAddress?.trim().isNotEmpty == true)
-                selection.macAddress!.trim(): selection.advanced.toJson(),
-          },
-        );
-        if (plan != null) {
-          await ref.read(coachPlanStoreProvider).save(
-                ref.read(authStateProvider).selectedOrgId ?? 'org',
-                selectedClient.id,
-                plan,
-              );
+
+      // v7 `lc-who`: a unit can be on someone other than the session's
+      // client. Each person's units start as their own session; the
+      // session's client goes last so their session is the one on top.
+      final who = ref.read(unitClientProvider);
+      final sessionKey = clientMode == ClientMode.client
+          ? (selectedClient?.id ?? '')
+          : '';
+      String keyOf(String id) {
+        final w = who[id];
+        if (w == null) return sessionKey;
+        return w.guest ? '' : w.client!.id;
+      }
+
+      final groups = <String, List<SessionDeviceSelection>>{};
+      for (final sel in selections) {
+        groups.putIfAbsent(keyOf(sel.deviceId), () => []).add(sel);
+      }
+      final order = [
+        for (final k in groups.keys)
+          if (k != sessionKey) k,
+        if (groups.containsKey(sessionKey)) sessionKey,
+      ];
+      final org = ref.read(authStateProvider).selectedOrgId ?? 'org';
+
+      for (final key in order) {
+        final group = groups[key]!;
+        final clientId = key.isEmpty ? null : key;
+        final sessionCoach = _runFromPlans(group);
+        if (sessionCoach != null && clientId != null) {
+          final plan = CoachPlanRecord.fromRun(
+            sessionCoach,
+            advancedSettingsByMac: {
+              for (final selection in group)
+                if (selection.macAddress?.trim().isNotEmpty == true)
+                  selection.macAddress!.trim(): selection.advanced.toJson(),
+            },
+          );
+          if (plan != null) {
+            await ref.read(coachPlanStoreProvider).save(org, clientId, plan);
+          }
         }
+        if (!mounted) return;
+        await launchSession(
+          ref,
+          context,
+          selections: group,
+          transport: transport == SessionTransport.wifi ? 'wifi' : 'ble',
+          delayedDeviceId: effectiveDelayedDeviceId != null &&
+                  group.any((g) => g.deviceId == effectiveDelayedDeviceId)
+              ? effectiveDelayedDeviceId
+              : null,
+          clientId: clientId,
+          // the guided intake is the session client's own
+          intake: key == sessionKey ? intake : null,
+          sessionCoach: sessionCoach,
+        );
+        if (!mounted) return;
       }
-      if (!mounted) return;
-      await launchSession(
-        ref,
-        context,
-        selections: selections,
-        transport: transport == SessionTransport.wifi ? 'wifi' : 'ble',
-        delayedDeviceId: effectiveDelayedDeviceId,
-        clientId: clientMode == ClientMode.client ? selectedClient?.id : null,
-        intake: intake,
-        sessionCoach:
-            sessionCoach != null && sessionCoach.isValid ? sessionCoach : null,
-      );
-      if (!mounted) return;
-      if (coachRun != null) {
-        ref.read(sessionCoachRunProvider.notifier).state = null;
-      }
+      // the per-unit people are for this start only (v7 clears `d._who`)
+      ref.read(unitClientProvider.notifier).state = const {};
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1017,76 +1396,100 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
       if (!names.contains(proto.templateName)) names.add(proto.templateName);
     }
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
+    // v7.3 LG: one bar at the bottom: the summary pill, then music and
+    // play side by side (`.v5s-fabwrap` row, 10px apart).
+    var maxDelay = 0;
+    for (final id in runIds) {
+      final d = _settingsByDeviceId[id]?.startDelay ?? 0;
+      if (d > maxDelay) maxDelay = d;
+    }
+    final offCount = connectedIds
+        .where((id) => !runIds.contains(id) && !inUseIds.contains(id))
+        .length;
+    final allBusy = connectedIds.isNotEmpty &&
+        connectedIds.every(inUseIds.contains);
+    final who = guest ? 'Guest' : client.displayName;
+
+    final play = PlanStartFab(
+      ready: enabled,
+      starting: _starting,
+      onTap: () {
+        if (enabled) {
+          // A locked pick (e.g. saved before the plan changed) never runs.
+          final locked = runIds
+              .map((id) => _lockedOption(_protocolIdByDeviceId[id]))
+              .nonNulls
+              .firstOrNull;
+          if (locked != null) {
+            showPlanLockedSheet(context, protocolName: locked.templateName);
+            return;
+          }
+          // A unit on lease runs only for its lease holder.
+          final onLease = _leaseCheckForStart(runIds, labels);
+          if (onLease != null) {
+            _showOnLease(onLease);
+            return;
+          }
+          _startSession(
+            runIds: runIds,
+            transport: transport,
+            macAddressByDeviceId: macAddressByDeviceId,
+          );
+          return;
+        }
+        final reason = _startBlockedReason(runIds, canStart);
+        if (reason == null) return;
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(SnackBar(content: Text(reason)));
+      },
+    );
+
+    return Row(
+      key: tourKey('session.start'),
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        Padding(
-          padding: const EdgeInsets.only(right: 4),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              PlanMusicFab(
-                on: music.hasTrack,
-                onTap: () => showSessionMusicPicker(context, ref),
-              ),
-              const SizedBox(height: 12),
-              PlanStartFab(
-                ready: enabled,
-                starting: _starting,
-                onTap: () {
-                  if (enabled) {
-                    // A locked pick (e.g. saved before the plan changed)
-                    // never runs.
-                    final locked = runIds
-                        .map((id) => _lockedOption(_protocolIdByDeviceId[id]))
-                        .nonNulls
-                        .firstOrNull;
-                    if (locked != null) {
-                      showPlanLockedSheet(context,
-                          protocolName: locked.templateName);
-                      return;
-                    }
-                    // A unit on lease runs only for its lease holder.
-                    final onLease = _leaseCheckForStart(runIds, labels);
-                    if (onLease != null) {
-                      _showOnLease(onLease);
-                      return;
-                    }
-                    _startSession(
-                      runIds: runIds,
-                      transport: transport,
-                      macAddressByDeviceId: macAddressByDeviceId,
-                    );
-                    return;
-                  }
-                  final reason = _startBlockedReason(runIds, canStart);
-                  if (reason == null) return;
-                  ScaffoldMessenger.of(context)
-                    ..clearSnackBars()
-                    ..showSnackBar(SnackBar(content: Text(reason)));
-                },
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        SizedBox(
-          width: double.infinity,
+        Expanded(
           child: PlanSummaryStrip(
-            who: guest ? 'Guest' : client.displayName,
+            v7: true,
+            who: who,
             units: runIds.length,
             longest: longest,
             protocols: names,
             guest: guest,
+            notes: [
+              if (maxDelay > 0) 'starts in ${maxDelay}s',
+              if (offCount > 0) '$offCount unit${offCount == 1 ? '' : 's'} off',
+            ],
+            idleText: allBusy
+                ? 'Every unit here is already running a session.'
+                : connectedIds.isNotEmpty
+                    ? 'No unit is on yet. Turn one on to build a session.'
+                    : 'Connect a unit to start a session.',
             onTap: () => _showSessionSummary(
-              who: guest ? 'Guest' : client.displayName,
+              who: who,
               guest: guest,
               runIds: runIds,
               connectedIds: connectedIds,
               labels: labels,
               inUseIds: inUseIds,
             ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        // the pill sits 7px lower than the round buttons (v7 bottoms)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 7),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PlanMusicFab(
+                on: music.hasTrack,
+                onTap: () => showSessionMusicPicker(context, ref),
+              ),
+              const SizedBox(width: 10),
+              play,
+            ],
           ),
         ),
       ],
@@ -1111,14 +1514,14 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
     final run = <PlanSummaryUnit>[];
     for (final id in runIds) {
       final p = _selectedProtocolByDeviceId[id];
-      final mins = p == null ? 0 : (p.totalDuration.inSeconds / 60).round();
+      final secs = p?.totalDuration.inSeconds ?? 0;
       final delay = _settingsByDeviceId[id]?.startDelay ?? 0;
       if (delay > maxDelay) maxDelay = delay;
       run.add(PlanSummaryUnit(
         name: name(id),
         protocol: proto(id),
         right: [
-          if (mins > 0) '$mins min',
+          if (secs > 0) clockMss(secs),
           if (delay > 0) '+${delay}s',
         ].join(' · '),
       ));
@@ -1144,120 +1547,6 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
           : '$who · $n unit${n == 1 ? '' : 's'} will run'
               '${maxDelay > 0 ? ' after a ${maxDelay}s delay' : ''}.',
       builder: (_) => PlanSessionSummaryBody(run: run, off: off, guest: guest),
-    );
-  }
-
-  /// Reference "Connection" picker — sets the REAL transport.
-  void _showConnectionSheet(
-    BuildContext context,
-    RefPalette p,
-    SessionTransport current,
-  ) {
-    void pick(SessionTransport t) {
-      ref.read(sessionTargetProvider.notifier).setTransport(t, ref);
-      if (t == SessionTransport.ble) {
-        Future.delayed(const Duration(milliseconds: 100),
-            () => ref.read(startScanProvider)());
-      }
-      Navigator.of(context).pop();
-    }
-
-    Widget row(String title, String subtitle, bool selected, VoidCallback tap) {
-      return InkWell(
-        onTap: tap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title,
-                        style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: p.ink)),
-                    const SizedBox(height: 2),
-                    Text(subtitle,
-                        style: TextStyle(fontSize: 13, color: p.ink3)),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 12),
-              if (selected)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: p.tanSoft,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text('Selected',
-                      style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: p.copperInk)),
-                )
-              else
-                Icon(Icons.chevron_right_rounded, size: 22, color: p.ink3),
-            ],
-          ),
-        ),
-      );
-    }
-
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: p.card,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 16),
-                  decoration: BoxDecoration(
-                    color: p.line,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              Text('Connection',
-                  style: TextStyle(
-                      fontSize: 20, fontWeight: FontWeight.w700, color: p.ink)),
-              const SizedBox(height: 6),
-              Text(
-                'Most rooms run Bluetooth. WiFi is for enterprise clinics '
-                'controlling units through the cloud.',
-                style: TextStyle(fontSize: 14, height: 1.4, color: p.ink2),
-              ),
-              const SizedBox(height: 12),
-              row(
-                  'Bluetooth',
-                  'Direct to nearby units — the default',
-                  current == SessionTransport.ble,
-                  () => pick(SessionTransport.ble)),
-              Divider(height: 1, color: p.line),
-              row(
-                  'WiFi · cloud',
-                  'Enterprise clinics · units beyond Bluetooth range',
-                  current == SessionTransport.wifi,
-                  () => pick(SessionTransport.wifi)),
-            ],
-          ),
-        ),
-      ),
     );
   }
 
@@ -1291,7 +1580,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Text(
-              'No registered WiFi units. Add one from the Device Center.',
+              'No registered WiFi units. Add one from the Unit Center.',
               style: TextStyle(fontSize: 12, height: 1.4, color: p.ink3),
             ),
           )
@@ -1458,7 +1747,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
     );
   }
 
-  /// Reference `.btn.ghost` — "Add a new unit · Device Center".
+  /// Reference `.btn.ghost` — "Add a new unit · Unit Center".
   Widget _refAddUnitButton(RefPalette p) {
     return Material(
       color: Colors.transparent,
@@ -1479,7 +1768,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
               Icon(Icons.add_rounded, size: 16, color: p.ink2),
               const SizedBox(width: 6),
               Text(
-                'Add a new unit · Device Center',
+                'Add a new unit · Unit Center',
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
@@ -1521,14 +1810,82 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
             : [
                 if (selectedProtocol.goalTagName?.isNotEmpty ?? false)
                   selectedProtocol.goalTagName!,
-                '${(selectedProtocol.totalDuration.inSeconds / 60).round()} min',
+                clockMss(selectedProtocol.totalDuration.inSeconds),
               ].join(' · ');
 
+    final plan = ref.watch(unitPadPlansProvider)[data.id];
+    final planOpen = refDesign &&
+        !isBusy &&
+        !isPendingStop &&
+        ref.watch(openUnitCardProvider) == data.id;
+    final handPicked =
+        ref.watch(selectedProtocolIdByDeviceProvider).containsKey(data.id) &&
+            plan == null;
+    final secs = selectedProtocol?.totalDuration.inSeconds ?? 0;
+    final timeText = isBusy || secs <= 0
+        ? ''
+        : '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}';
+    final delayStepper = PlanDelayStepper(
+      seconds: settings?.startDelay ?? 0,
+      onChanged: canEditAdvanced
+          ? (value) => _setStartDelay(data.id, value)
+          : null,
+    );
+
     return _SessionDeviceSetupCard(
+      plan: plan,
+      planOpen: planOpen,
+      timeText: timeText,
+      onTogglePlan: isBusy || isPendingStop
+          ? null
+          : () {
+              HapticFeedback.selectionClick();
+              ref.read(openUnitCardProvider.notifier).state =
+                  planOpen ? null : data.id;
+            },
+      planBody: !planOpen
+          ? null
+          : SessionUnitPadPlan(
+              key: ValueKey('plan-${data.id}'),
+              deviceId: data.id,
+              tourPlanKey: tourKey('session.plan'),
+              tourActsKey: tourKey('session.acts'),
+              unitName: unitDisplayName(data.name),
+              currentProtocolId: _protocolIdByDeviceId[data.id],
+              handPicked: handPicked,
+              onApplyProtocol: (pid) async {
+                if (!_runDeviceIds.contains(data.id)) {
+                  _setDeviceIncluded(data.id, true);
+                }
+                return _applyProtocolToDevice(data.id, pid);
+              },
+              onLocate: data.transportLabel == 'BLE'
+                  ? () => _sendLocate(data.id)
+                  : () => ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                          content: Text(
+                              'Locate a WiFi unit from the Unit Center'))),
+              onClear: () {
+                _resetUnit(data.id);
+                ScaffoldMessenger.of(context)
+                  ..clearSnackBars()
+                  ..showSnackBar(SnackBar(
+                      content: Text(
+                          '${data.name} reset · back to the default protocol')));
+              },
+              delay: delayStepper,
+            ),
+      onRename: data.transportLabel == 'BLE'
+          ? () => showUnitRenameSheet(context, data.id)
+          : null,
+      whoChip: isBusy
+          ? null
+          : UnitWhoChip(
+              deviceId: data.id, unitName: unitDisplayName(data.name)),
       bleId: data.transportLabel == 'BLE' ? data.id : null,
       icon: data.icon,
       transportLabel: data.transportLabel,
-      name: data.name,
+      name: unitDisplayName(data.name),
       subtitle: data.subtitle,
       inUse: isIncluded,
       isRunning: isBusy,
@@ -1567,7 +1924,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
       // straight away (beep on) — no popup.
       onLocate:
           data.transportLabel == 'BLE' ? () => _sendLocate(data.id) : null,
-      onToggleAdvanced: canEditAdvanced
+      onToggleAdvanced: (canEditAdvanced || refDesign)
           ? () {
               setState(() {
                 _showAdvancedByDeviceId[data.id] = !showAdvanced;
@@ -1803,6 +2160,21 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
     final tablet = HwTablet.of(context);
     final side = HwTablet.sidePadding(context, phone: 16);
     final plusMute = ref.watch(protocolPlusMuteEnabledProvider);
+    final goal = ref.watch(sessionGoalProvider);
+    _unitMacs = macAddressByDeviceId;
+    _unitNames = currentLabelsById;
+    ref.listen<String?>(coachRestoreRequestProvider, (_, next) {
+      if (next != null) unawaited(_restoreForClient(next));
+    });
+    ref.listen<CoachPlanRecord?>(coachHistoryRestoreRequestProvider, (_, next) {
+      if (next != null) _restoreHistoryPlan();
+    });
+    ref.listen(assistantPlanRequestProvider, (_, next) {
+      if (next != null) _applyAssistantPlan();
+    });
+    ref.listen<bool>(autoConnectEnabledProvider, (was, on) {
+      if (on && was == false) unawaited(maybeAskAutoConnect(context, ref));
+    });
 
     return Scaffold(
       backgroundColor: ThemeConstants.background,
@@ -1812,91 +2184,59 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
           children: [
             Column(
               children: [
+                // `.v5s-brand`: the wordmark bar, sticky over the plan.
+                const _BrandBar(),
                 Expanded(
                   child: CustomScrollView(
                     physics: const ClampingScrollPhysics(),
                     slivers: [
-                      // The Hydrawav3 wordmark over the plan (`.v5s-brand`).
+                      // `.ry-ses-head`: back, "Session Plan", the tour.
                       SliverToBoxAdapter(
                         child: Padding(
-                          padding: const EdgeInsets.fromLTRB(0, 14, 0, 4),
-                          child: Center(
-                            child: SizedBox(
-                              width: 236,
-                              child: ClipRect(
-                                child: Align(
-                                  heightFactor: 0.62,
-                                  child: SvgPicture.asset(
-                                    Theme.of(context).brightness ==
-                                            Brightness.dark
-                                        ? 'assets/images/Hydrawav3_White_Logo.svg'
-                                        : 'assets/images/Hydrawav3_Black_Logo.svg',
-                                    fit: BoxFit.fitWidth,
-                                  ),
+                          padding: EdgeInsets.fromLTRB(side + 2, 12, side, 6),
+                          child: AnimatedEntrance(
+                            child: Row(
+                              children: [
+                                _HeadCircle(
+                                  semantics: 'Back',
+                                  copperRing: true,
+                                  icon: Icons.chevron_left_rounded,
+                                  onTap: () {
+                                    if (context.canPop()) {
+                                      context.pop();
+                                    } else {
+                                      context.go(RoutePaths.home);
+                                    }
+                                  },
                                 ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      SliverToBoxAdapter(
-                        child: SafeArea(
-                          bottom: false,
-                          child: Padding(
-                            padding:
-                                EdgeInsets.fromLTRB(side + 2, 12, side, 16),
-                            child: AnimatedEntrance(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Expanded(
-                                        child: Padding(
-                                          padding:
-                                              const EdgeInsets.only(top: 2),
-                                          child: Text(
-                                            'Session Plan',
-                                            style: TextStyle(
-                                              fontSize: 23,
-                                              fontWeight: FontWeight.w700,
-                                              color: ThemeConstants.textPrimary,
-                                              letterSpacing: -0.23,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 10),
-                                      const Padding(
-                                        padding: EdgeInsets.only(top: 4),
-                                        child: TokenBalanceBadge(),
-                                      ),
-                                      // "Add a unit" now lives at the bottom of the
-                                      // "Your other units" scan section for everyone.
-                                      if (_showLegacyDeviceManager) ...[
-                                        const SizedBox(width: 10),
-                                        _HeaderBtn(
-                                          icon: Icons.add_rounded,
-                                          filled: true,
-                                          onTap: () => context
-                                              .push(RoutePaths.deviceRegister),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    'Connect your device and customize your protocols',
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    'Session Plan',
                                     style: TextStyle(
-                                      fontSize: 13,
-                                      height: 1.35,
-                                      color: PlanTones.sub(context),
+                                      fontSize: 23,
+                                      fontWeight: FontWeight.w700,
+                                      color: ThemeConstants.textPrimary,
+                                      letterSpacing: -0.23,
                                     ),
                                   ),
+                                ),
+                                if (_showLegacyDeviceManager) ...[
+                                  _HeaderBtn(
+                                    icon: Icons.add_rounded,
+                                    filled: true,
+                                    onTap: () =>
+                                        context.push(RoutePaths.deviceRegister),
+                                  ),
+                                  const SizedBox(width: 8),
                                 ],
-                              ),
+                                _HeadCircle(
+                                  semantics: 'Show me around',
+                                  icon: Icons.help_outline_rounded,
+                                  // v7 page guide: this page only
+                                  onTap: () => startPageTour(context, 'session'),
+                                ),
+                              ],
                             ),
                           ),
                         ),
@@ -1907,62 +2247,53 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
                           sliver: SliverToBoxAdapter(
                             child: AnimatedEntrance(
                               index: 0,
-                              // Live runs surface here (above Select User) rather
-                              // than in Session History — the banner collapses to
-                              // nothing when no session is running. Below it, the
-                              // v6 duo: Select User beside Find Pad Placements.
+                              // Live runs surface here, then the v7 client row
+                              // (inline list), the client's last session, and
+                              // the SUPPORT switch.
                               child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
                                   const LiveSessionsBanner(),
-                                  IntrinsicHeight(
-                                    child: Row(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: [
-                                        const Expanded(child: PlayersSection()),
-                                        const SizedBox(width: 10),
-                                        Expanded(
-                                          child: FindPadPlacementsCard(
-                                            onTap: () => context.go(
-                                                '${RoutePaths.assistant}?intent=pads'),
-                                            // tablet "PICK A FOCUS": the same
-                                            // recovery deep link the Hub uses
-                                            onFocus: (goal) => context.go(
-                                                '${RoutePaths.assistant}?intent=recovery&goal=$goal'),
-                                          ),
+                                  KeyedSubtree(
+                                    key: tourKey('session.who'),
+                                    // client and SUPPORT on one line
+                                    child: SessionClientRow(
+                                      trailing: SizedBox(
+                                        width: 188,
+                                        child: _SupportRow(
+                                          goal: goal,
+                                          onChanged: _setGoal,
+                                          compact: true,
                                         ),
-                                      ],
+                                      ),
                                     ),
                                   ),
-                                  // the selected client's last protocol, one tap
-                                  // onto every switched-on unit
-                                  ContinueLastProtocol(
+                                  KeyedSubtree(
+                                    key: tourKey('session.last'),
+                                    child: ContinueLastProtocol(
                                     unitIds: runIds,
                                     protocolIdByUnit: _protocolIdByDeviceId,
                                     savedCoachPlan: savedCoachPlan,
                                     onApply: _applyProtocolToDevice,
+                                    onSettings: _applySavedAdvancedSettings,
+                                    unitMacs: macAddressByDeviceId,
+                                    unitNames: {
+                                      ...currentLabelsById,
+                                      for (final e
+                                          in macAddressByDeviceId.entries)
+                                        e.value: currentLabelsById[e.key] ?? '',
+                                    },
                                   ),
-                                  // v6 Session Coach: body → goal → the admin's
-                                  // sets, applied to the units below.
-                                  const SizedBox(height: 12),
-                                  SessionCoachCard(
-                                    units: [
-                                      for (final id in currentSessionDeviceIds)
-                                        CoachUnit(
-                                          id: id,
-                                          name: currentLabelsById[id] ?? 'Unit',
-                                          macAddress: macAddressByDeviceId[id],
-                                          canLocate: target.transport ==
-                                              SessionTransport.ble,
-                                        ),
-                                    ],
-                                    onApply: _applyProtocolToDevice,
-                                    onApplyAdvancedSettings:
-                                        _applySavedAdvancedSettings,
-                                    advancedSettingsForDevice: (deviceId) =>
-                                        _settingsByDeviceId[deviceId]?.toJson(),
-                                    onSetDelay: _setStartDelay,
-                                    onLocate: _sendLocate,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Divider(
+                                    height: 1,
+                                    thickness: 1,
+                                    color: PlanTones.dark(context)
+                                        ? const Color.fromRGBO(
+                                            255, 255, 255, .08)
+                                        : const Color.fromRGBO(
+                                            26, 26, 26, .06),
                                   ),
                                 ],
                               ),
@@ -2054,12 +2385,26 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
                                   }
                                 }
 
+                                _tourFirstUnit = target.transport ==
+                                        SessionTransport.ble
+                                    ? (bleConnectedDevices.isEmpty
+                                        ? null
+                                        : bleConnectedDevices.first.id)
+                                    : (selectedWifiDevices.isEmpty
+                                        ? null
+                                        : selectedWifiDevices.first.macAddress);
+                                if (cards.isNotEmpty) {
+                                  cards[0] = KeyedSubtree(
+                                      key: tourKey('session.unit'),
+                                      child: cards[0]);
+                                }
                                 return Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     // `.ry-ses-sechead`: eyebrow + mute, Auto-connect
                                     // and Connection pills.
                                     Padding(
+                                      key: tourKey('session.units'),
                                       padding:
                                           const EdgeInsets.fromLTRB(2, 0, 2, 6),
                                       child: Row(
@@ -2067,6 +2412,14 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
                                           const Expanded(
                                             child: PlanEyebrow('Session setup'),
                                           ),
+                                          // KT "Reset all units"
+                                          PlanPill(
+                                            icon: Icons.restart_alt_rounded,
+                                            tooltip: 'Reset all units',
+                                            onTap: () => _confirmResetAll(
+                                                currentSessionDeviceIds),
+                                          ),
+                                          const SizedBox(width: 6),
                                           // The Protocol Plus "2 beeps only"
                                           // switch, as the v6 mute pill.
                                           PlanPill(
@@ -2104,23 +2457,26 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
                                                 .setEnabled(
                                                     !autoConnectEnabled),
                                           ),
-                                          const SizedBox(width: 6),
-                                          PlanPill(
-                                            icon: target.transport ==
-                                                    SessionTransport.wifi
-                                                ? Icons.wifi_rounded
-                                                : Icons.bluetooth_rounded,
-                                            label: target.transport ==
-                                                    SessionTransport.wifi
-                                                ? 'WiFi'
-                                                : 'BLE',
-                                            caret: true,
-                                            onTap: () => _showConnectionSheet(
-                                                context, p, target.transport),
-                                          ),
                                         ],
                                       ),
                                     ),
+                                    if (autoConnectEnabled)
+                                      Padding(
+                                        padding: const EdgeInsets.fromLTRB(
+                                            2, 0, 2, 10),
+                                        child: Text(
+                                          'Auto-connect is on: this phone takes '
+                                          "every unit nearby. Turn it off if a "
+                                          "colleague's phone uses them too.",
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            height: 1.45,
+                                            color: PlanTones.dark(context)
+                                                ? const Color(0xFFC0B7AE)
+                                                : const Color(0xFF7A716A),
+                                          ),
+                                        ),
+                                      ),
                                     if (cards.isEmpty)
                                       PlanCard(
                                         padding: const EdgeInsets.symmetric(
@@ -2129,7 +2485,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
                                           target.transport ==
                                                   SessionTransport.ble
                                               ? 'No Bluetooth units connected. Scan below or connect an available unit.'
-                                              : 'No WiFi units selected. Set up WiFi from the Device Center.',
+                                              : 'No WiFi units selected. Set up WiFi from the Unit Center.',
                                           textAlign: TextAlign.center,
                                           style: TextStyle(
                                               fontSize: 13,
@@ -2987,8 +3343,8 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
                           ),
                         ),
                       ],
-                      // Room for the floating Start button and summary strip.
-                      const SliverToBoxAdapter(child: SizedBox(height: 250)),
+                      // Room for the bottom bar (`.v5s-fabspace`).
+                      const SliverToBoxAdapter(child: SizedBox(height: 124)),
                     ],
                   ),
                 ),
@@ -2997,9 +3353,9 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
             // v6: music + Start float bottom-right over the summary strip.
             if (_showNewDesign)
               Positioned(
-                left: side,
-                right: side,
-                bottom: 10,
+                left: tablet ? side : 12,
+                right: tablet ? side : 14,
+                bottom: 8,
                 child: _planDock(
                   runIds: runIds,
                   transport: target.transport,
@@ -3012,6 +3368,206 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
               ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// `.v5s-brand`: the wordmark on a frosted bar with a copper hairline.
+class _BrandBar extends StatelessWidget {
+  const _BrandBar();
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = PlanTones.dark(context);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 12),
+      decoration: BoxDecoration(
+        color: dark
+            ? const Color.fromRGBO(16, 21, 24, .88)
+            : const Color.fromRGBO(255, 255, 255, .9),
+        boxShadow: [
+          BoxShadow(
+            color: Color.fromRGBO(198, 158, 131, dark ? .18 : .25),
+            offset: const Offset(0, 1),
+          ),
+          BoxShadow(
+            color: dark
+                ? const Color.fromRGBO(0, 0, 0, .6)
+                : const Color.fromRGBO(192, 157, 132, .25),
+            blurRadius: 18,
+            spreadRadius: -12,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Center(
+        child: SizedBox(
+          width: 236,
+          height: 49,
+          child: SvgPicture.asset(
+            dark
+                ? 'assets/images/Hydrawav3_White_Logo.svg'
+                : 'assets/images/Hydrawav3_Black_Logo.svg',
+            fit: BoxFit.contain,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The header's round buttons: Back (2px copper ring) and "?" (the tour).
+class _HeadCircle extends StatelessWidget {
+  final IconData icon;
+  final String semantics;
+  final bool copperRing;
+  final VoidCallback onTap;
+  const _HeadCircle({
+    required this.icon,
+    required this.semantics,
+    required this.onTap,
+    this.copperRing = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = PlanTones.dark(context);
+    final fg = dark ? const Color(0xFFF4EFEA) : const Color(0xFF1A1A1A);
+    return Semantics(
+      button: true,
+      label: semantics,
+      excludeSemantics: true,
+      child: PlanPress(
+        scale: .94,
+        onTap: onTap,
+        child: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: copperRing
+                ? Colors.transparent
+                : (dark ? const Color(0xFF1B242A) : Colors.white),
+            shape: copperRing ? BoxShape.circle : BoxShape.rectangle,
+            borderRadius: copperRing ? null : BorderRadius.circular(12),
+            border: Border.all(
+              color: copperRing
+                  ? PlanTones.copper
+                  : (dark
+                      ? const Color.fromRGBO(244, 239, 234, .1)
+                      : const Color.fromRGBO(26, 26, 26, .1)),
+              width: copperRing ? 2 : 1,
+            ),
+          ),
+          child: Icon(icon, size: copperRing ? 22 : 20, color: fg),
+        ),
+      ),
+    );
+  }
+}
+
+/// v7 SUPPORT row: "SUPPORT" + the Activation | Recovery segment.
+class _SupportRow extends StatelessWidget {
+  final String goal;
+  final ValueChanged<String> onChanged;
+  /// One line with the client: no "SUPPORT" label, 40 tall.
+  final bool compact;
+  const _SupportRow(
+      {required this.goal, required this.onChanged, this.compact = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = PlanTones.dark(context);
+    Widget seg(String label, String value) {
+      final on = goal == value;
+      return Expanded(
+        child: Semantics(
+          button: true,
+          selected: on,
+          label: 'Support $label',
+          excludeSemantics: true,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => onChanged(value),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                gradient: on
+                    ? const LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [Color(0xFFDEB393), Color(0xFFB27D5C)],
+                      )
+                    : null,
+                borderRadius: BorderRadius.circular(999),
+                boxShadow: on
+                    ? const [
+                        BoxShadow(
+                          color: Color.fromRGBO(169, 130, 95, .8),
+                          blurRadius: 8,
+                          spreadRadius: -4,
+                          offset: Offset(0, 2),
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -.12,
+                  color: on
+                      ? PlanTones.copperText
+                      : (dark
+                          ? const Color(0xFFAFA8A1)
+                          : const Color(0xFF7A716A)),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return SizedBox(
+      height: compact ? 40 : 44,
+      child: Row(
+        children: [
+          if (!compact) ...[
+          Text(
+            'SUPPORT',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1.1,
+              color: dark ? const Color(0xFFC0B7AE) : const Color(0xFF7A716A),
+            ),
+          ),
+          const SizedBox(width: 12),
+          ],
+          Expanded(
+            child: Container(
+              height: compact ? 40 : 44,
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                color: dark
+                    ? const Color.fromRGBO(255, 255, 255, .05)
+                    : const Color(0xFFF7F3F0),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                    color: const Color.fromRGBO(222, 179, 147, .16)),
+              ),
+              child: Row(
+                children: [
+                  seg('Activation', kSupportActivation),
+                  seg('Recovery', kSupportRecovery),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -3147,11 +3703,16 @@ class _RefDeviceCard {
     final p = RefPalette.of(context);
     final dark = PlanTones.dark(context);
     final armed = w.inUse && !w.isRunning;
-    final compactId = w.subtitle
+    final macId = w.subtitle
         .trim()
         .replaceFirst(RegExp(r'^(mac|id)\s*:\s*', caseSensitive: false), '');
     final copper = dark ? const Color(0xFFE2C0A2) : PlanTones.copper;
-    final sub = PlanTones.sub(context);
+    final label = dark ? const Color(0xFFAFBCC6) : PlanTones.sub(context);
+    final ink = dark ? const Color(0xFFF1E4D6) : const Color(0xFF1A1A1A);
+    final plan = w.plan;
+    final hair = dark
+        ? const Color.fromRGBO(244, 239, 234, .1)
+        : PlanTones.hairline(context);
 
     final List<BoxShadow> shadow = armed
         ? [
@@ -3179,8 +3740,14 @@ class _RefDeviceCard {
             ),
           ];
 
-    // The protocol line. A running unit has no protocol of ours to show and
-    // can't be edited.
+    final kind = switch (plan?.kind) {
+      'alternative' => 'Alternative',
+      'pick' => 'Your pick',
+      null => null,
+      _ => 'Recommended',
+    };
+
+    // "PROTOCOL:" (+ "· Recommended" when planned) and the copper name.
     final Widget protocol = w.isRunning
         ? Padding(
             padding: const EdgeInsets.only(top: 6),
@@ -3189,71 +3756,241 @@ class _RefDeviceCard {
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
-                color: sub,
+                color: label,
               ),
             ),
           )
-        : PlanPress(
-            onTap: w.onSelectProtocol,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'PROTOCOL:',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 1.32,
-                      color: sub,
-                    ),
-                  ),
-                  const SizedBox(height: 1),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          w.protocolTitle,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
+        : Semantics(
+            button: true,
+            label: 'Protocol ${w.protocolTitle}. Change',
+            excludeSemantics: true,
+            child: PlanPress(
+              onTap: w.onSelectProtocol,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text.rich(
+                      TextSpan(children: [
+                        TextSpan(
+                          text: 'PROTOCOL:',
                           style: TextStyle(
-                            fontSize: 13,
+                            fontSize: 11,
                             fontWeight: FontWeight.w800,
-                            height: 1.25,
-                            color: copper,
+                            letterSpacing: 1.32,
+                            color: label,
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 6),
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 2),
-                        child: Icon(Icons.expand_more_rounded,
-                            size: 16, color: sub),
-                      ),
-                    ],
-                  ),
-                  if (w.protocolSubtitle.isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      w.protocolSubtitle,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: w.protocolTitle == 'Select protocol'
-                            ? FontWeight.w400
-                            : FontWeight.w700,
-                        color:
-                            w.protocolTitle == 'Select protocol' ? sub : copper,
-                      ),
+                        if (kind != null)
+                          TextSpan(
+                            text: ' · $kind',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFFC8A187),
+                            ),
+                          ),
+                      ]),
                     ),
+                    const SizedBox(height: 1),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            w.protocolTitle,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                              height: 1.25,
+                              color: copper,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 1),
+                          child: Icon(Icons.expand_more_rounded,
+                              size: 14, color: label),
+                        ),
+                      ],
+                    ),
+                    if (w.protocolTitle == 'Select protocol' &&
+                        w.protocolSubtitle.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(
+                          w.protocolSubtitle,
+                          style: TextStyle(fontSize: 11, color: label),
+                        ),
+                      ),
                   ],
-                ],
+                ),
               ),
             ),
           );
+
+    final Widget? time = w.timeText.isEmpty
+        ? null
+        : Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              w.timeText,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: copper,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          );
+    final Widget? padline = plan == null
+        ? null
+        : Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              plan.padline,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                height: 1.35,
+                color: ink,
+              ),
+            ),
+          );
+    final Widget? who = w.whoChip == null
+        ? null
+        : Padding(padding: const EdgeInsets.only(top: 8), child: w.whoChip);
+
+    // KJ order: unplanned = protocol, time, who; planned = time, pads, who,
+    // then the protocol.
+    final info = <Widget>[
+      _UnitHead(
+        name: w.name,
+        bleId: w.bleId,
+        onRename: w.onRename,
+      ),
+      if (plan == null) ...[
+        protocol,
+        if (time != null) time,
+        if (who != null) who,
+      ] else ...[
+        if (time != null) time,
+        padline!,
+        if (who != null) who,
+        protocol,
+      ],
+    ];
+
+    final bool planOpen = w.planOpen;
+    final pairLabel = planOpen
+        ? 'Hide pad placement'
+        : (plan != null ? 'Edit pad placement' : 'Choose pad placement');
+
+    // `.kj-pair`: the pad placement disc + the round Advanced button.
+    final Widget pair = Row(
+      children: [
+        Expanded(
+          child: w.isRunning
+              ? SizedBox(height: 48, child: _inUseChip(p, onTap: w.onTapInUse))
+              : w.isPendingStop
+                  ? SizedBox(
+                      height: 48,
+                      child: _pendingStopChip(p, onTap: w.onRetryStop))
+                  : Semantics(
+                      button: true,
+                      expanded: planOpen,
+                      label: pairLabel,
+                      excludeSemantics: true,
+                      child: PlanPress(
+                        scale: .98,
+                        onTap: w.onTogglePlan,
+                        child: Container(
+                          height: 48,
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          decoration: BoxDecoration(
+                            color: dark
+                                ? const Color(0xFF212C33)
+                                : PlanTones.warmFill,
+                            borderRadius: BorderRadius.circular(13),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 28,
+                                height: 28,
+                                decoration: BoxDecoration(
+                                  color: PlanTones.copper,
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                                child: const Center(
+                                  child: HwIcon(HwIcons.target,
+                                      size: 16, color: PlanTones.copperText),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  pairLabel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: ink,
+                                  ),
+                                ),
+                              ),
+                              AnimatedRotation(
+                                turns: planOpen ? .5 : 0,
+                                duration: const Duration(milliseconds: 200),
+                                child: Icon(Icons.expand_more_rounded,
+                                    size: 18, color: label),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+        ),
+        const SizedBox(width: 8),
+        Semantics(
+          button: true,
+          toggled: w.showAdvanced,
+          label: 'Advanced settings',
+          excludeSemantics: true,
+          child: PlanPress(
+            scale: .94,
+            onTap: w.onToggleAdvanced,
+            child: Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: w.showAdvanced
+                    ? const Color.fromRGBO(198, 158, 131, .14)
+                    : (dark ? const Color(0xFF15171C) : Colors.white),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: w.showAdvanced
+                      ? PlanTones.copper
+                      : const Color.fromRGBO(192, 157, 132, .3),
+                  width: 2,
+                ),
+              ),
+              child: RotatedBox(
+                quarterTurns: 1,
+                child: Icon(Icons.tune_rounded,
+                    size: 20,
+                    color: dark ? const Color(0xFFE7D3C0) : PlanTones.copperInk),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
 
     return AnimatedOpacity(
       duration: const Duration(milliseconds: 180),
@@ -3265,8 +4002,8 @@ class _RefDeviceCard {
           color: dark ? null : Colors.white,
           gradient: dark
               ? const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
+                  begin: Alignment(-.35, -1),
+                  end: Alignment(.35, 1),
                   colors: [Color(0xFF243240), Color(0xFF18222A)],
                 )
               : null,
@@ -3286,19 +4023,18 @@ class _RefDeviceCard {
           children: [
             // `.ry-ses-utop`
             Padding(
-              padding: const EdgeInsets.fromLTRB(10, 14, 14, 10),
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
               child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   SizedBox(
-                    width: 130,
+                    width: 138,
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Row(
                           children: [
-                            // A running or stop-pending unit can't be toggled;
-                            // its state chip sits in the row below instead.
+                            // A running or stop-pending unit can't be toggled.
                             PlanUseSwitch(
                               on: w.inUse,
                               onTap: (w.isRunning || w.isPendingStop)
@@ -3318,84 +4054,44 @@ class _RefDeviceCard {
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _UnitHead(name: w.name, id: compactId, bleId: w.bleId),
-                        protocol,
-                      ],
+                      children: info,
                     ),
                   ),
                 ],
               ),
             ),
-            // `.ry-ses-uctl`
-            Container(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-              decoration: BoxDecoration(
-                border: Border(
-                  top: BorderSide(
-                    color: dark
-                        ? const Color.fromRGBO(192, 157, 132, .2)
-                        : PlanTones.hairline(context),
-                  ),
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: pair,
+            ),
+            // `.ry-ses-adv` + KT "Disconnect this unit"
+            if (w.showAdvanced)
+              Container(
+                padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
+                decoration: BoxDecoration(
+                  border: Border(top: BorderSide(color: hair)),
                 ),
-              ),
-              child: Row(
-                children: [
-                  PlanUnitButton(
-                    icon: w.transportLabel == 'BLE'
-                        ? Icons.bluetooth_disabled_rounded
-                        : Icons.link_off_rounded,
-                    tooltip: 'Disconnect',
-                    onTap: w.onDisconnect,
-                  ),
-                  const SizedBox(width: 8),
-                  PlanUnitButton(
-                    icon: Icons.tune_rounded,
-                    // sliders standing upright
-                    iconTurns: 1,
-                    tooltip: 'Advanced settings',
-                    on: w.showAdvanced,
-                    onTap: w.advancedEnabled ? w.onToggleAdvanced : null,
-                  ),
-                  if (w.isRunning) ...[
-                    const SizedBox(width: 8),
-                    Expanded(
-                      flex: 2,
-                      child: _inUseChip(p, onTap: w.onTapInUse),
-                    ),
-                  ] else if (w.isPendingStop) ...[
-                    const SizedBox(width: 8),
-                    Expanded(
-                      flex: 2,
-                      child: _pendingStopChip(p, onTap: w.onRetryStop),
-                    ),
-                  ] else ...[
-                    const SizedBox(width: 8),
-                    Expanded(
-                      flex: 2,
-                      child: PlanDelayStepper(
-                        seconds: w.startDelay,
-                        onChanged: w.onChangeStartDelay,
-                      ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (w.advancedChild != null) w.advancedChild!,
+                    _DisconnectFoot(
+                      unitName: w.name,
+                      mac: macId,
+                      transportLabel: w.transportLabel,
+                      onDisconnect: w.onDisconnect,
                     ),
                   ],
-                ],
-              ),
-            ),
-            // `.ry-ses-adv`
-            if (w.showAdvanced && w.advancedChild != null)
-              Container(
-                padding: const EdgeInsets.fromLTRB(14, 6, 14, 14),
-                decoration: BoxDecoration(
-                  border: Border(
-                    top: BorderSide(
-                      color: dark
-                          ? const Color.fromRGBO(192, 157, 132, .2)
-                          : PlanTones.hairline(context),
-                    ),
-                  ),
                 ),
-                child: w.advancedChild,
+              ),
+            // `.v71u-body`
+            if (planOpen && w.planBody != null)
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  border: Border(top: BorderSide(color: hair)),
+                ),
+                child: w.planBody,
               ),
           ],
         ),
@@ -3486,138 +4182,216 @@ class _RefDeviceCard {
       );
 }
 
-/// The unit's name, with the `ID` pill (`.v51-idbtn`) that reveals its
-/// MAC / id underneath on demand.
-class _UnitHead extends ConsumerStatefulWidget {
+/// The unit's name, the pencil (rename, `.kj-ren`) and the signal bars.
+/// The MAC / id now sits at the foot of the Advanced panel.
+class _UnitHead extends ConsumerWidget {
   final String name;
-  final String id;
 
   /// BLE units only: the Bluetooth id their signal is read from.
   final String? bleId;
-  const _UnitHead({required this.name, required this.id, this.bleId});
+  final VoidCallback? onRename;
+  const _UnitHead({required this.name, this.bleId, this.onRename});
 
   @override
-  ConsumerState<_UnitHead> createState() => _UnitHeadState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final dark = PlanTones.dark(context);
+    return Row(
+      children: [
+        Flexible(
+          child: Text(
+            name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: dark ? const Color(0xFFF1E4D6) : const Color(0xFF1A1A1A),
+            ),
+          ),
+        ),
+        if (onRename != null) ...[
+          const SizedBox(width: 4),
+          Semantics(
+            button: true,
+            label: 'Rename $name',
+            excludeSemantics: true,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onRename,
+              child: SizedBox(
+                width: 36,
+                height: 36,
+                child: Center(
+                  child: Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: dark
+                            ? const Color.fromRGBO(244, 239, 234, .1)
+                            : const Color.fromRGBO(26, 26, 26, .08),
+                      ),
+                    ),
+                    child: Icon(Icons.edit_outlined,
+                        size: 15,
+                        color: dark
+                            ? const Color(0xFFAFA8A1)
+                            : const Color(0xFF948B82)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+        const Spacer(),
+        if (bleId != null)
+          Builder(builder: (context) {
+            final rssi = ref.watch(unitRssiProvider(bleId!)).valueOrNull;
+            if (rssi == null) return const SizedBox.shrink();
+            return Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: Tooltip(
+                message: '${signalOf(rssi).word} ($rssi dBm)',
+                child: SignalBars(signalOf(rssi).bars),
+              ),
+            );
+          }),
+      ],
+    );
+  }
 }
 
-class _UnitHeadState extends ConsumerState<_UnitHead> {
-  bool _showId = false;
+/// KT `.kt-dis`: "Disconnect this unit" at the foot of the Advanced panel,
+/// behind "Disconnect Unit N?" Cancel / Disconnect. The unit's MAC / id
+/// shows here too.
+class _DisconnectFoot extends StatefulWidget {
+  final String unitName;
+  final String mac;
+  final String transportLabel;
+  final VoidCallback onDisconnect;
+  const _DisconnectFoot({
+    required this.unitName,
+    required this.mac,
+    required this.transportLabel,
+    required this.onDisconnect,
+  });
+
+  @override
+  State<_DisconnectFoot> createState() => _DisconnectFootState();
+}
+
+class _DisconnectFootState extends State<_DisconnectFoot> {
+  bool _ask = false;
 
   @override
   Widget build(BuildContext context) {
     final dark = PlanTones.dark(context);
-    final sub = PlanTones.sub(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                widget.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color:
-                      dark ? const Color(0xFFF1E4D6) : const Color(0xFF1A1A1A),
-                ),
-              ),
-            ),
-            if (widget.id.isNotEmpty) ...[
-              const SizedBox(width: 7),
-              Semantics(
-                button: true,
-                label: _showId ? 'Hide unit ID' : 'Show unit ID',
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => setState(() => _showId = !_showId),
-                  child: SizedBox(
-                    width: 44,
-                    height: 44,
-                    child: Center(
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 160),
-                        height: 30,
-                        constraints: const BoxConstraints(minWidth: 32),
-                        padding: const EdgeInsets.symmetric(horizontal: 9),
-                        decoration: BoxDecoration(
-                          gradient: _showId
-                              ? const LinearGradient(colors: [
-                                  Color(0xFFDEB393),
-                                  Color(0xFFB27D5C),
-                                ])
-                              : null,
-                          color: _showId
-                              ? null
-                              : (dark
-                                  ? const Color.fromRGBO(255, 255, 255, .05)
-                                  : const Color(0xFFF7F3F0)),
-                          borderRadius: BorderRadius.circular(999),
-                          border: _showId
-                              ? null
-                              : Border.all(
-                                  color: dark
-                                      ? const Color.fromRGBO(222, 179, 147, .2)
-                                      : const Color.fromRGBO(26, 26, 26, .08),
-                                ),
-                        ),
-                        // hugs its text (an `alignment` would stretch the
-                        // badge to the 44px tap box)
-                        child: Center(
-                          widthFactor: 1,
-                          child: Text(
-                            'ID',
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: .5,
-                              color: _showId
-                                  ? PlanTones.copperText
-                                  : (dark ? sub : const Color(0xFF9A918A)),
-                            ),
+    final sub = dark ? const Color(0xFFAFA8A1) : const Color(0xFF948B82);
+    final hair = dark
+        ? const Color.fromRGBO(244, 239, 234, .1)
+        : PlanTones.hairline(context);
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.only(top: 10),
+      decoration: BoxDecoration(border: Border(top: BorderSide(color: hair))),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!_ask)
+            Semantics(
+              button: true,
+              label: 'Disconnect this unit',
+              excludeSemantics: true,
+              child: PlanPress(
+                onTap: () => setState(() => _ask = true),
+                child: SizedBox(
+                  height: 40,
+                  child: Row(
+                    children: [
+                      Icon(
+                          widget.transportLabel == 'BLE'
+                              ? Icons.power_settings_new_rounded
+                              : Icons.link_off_rounded,
+                          size: 16,
+                          color: const Color(0xFFE08A7A)),
+                      const SizedBox(width: 8),
+                      const Flexible(
+                        child: Text(
+                          'Disconnect this unit',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFFE08A7A),
                           ),
                         ),
                       ),
-                    ),
+                    ],
                   ),
                 ),
               ),
-            ],
-            if (widget.bleId != null)
-              Builder(builder: (context) {
-                final rssi =
-                    ref.watch(unitRssiProvider(widget.bleId!)).valueOrNull;
-                if (rssi == null) return const SizedBox.shrink();
-                return Padding(
-                  padding: const EdgeInsets.only(left: 4),
-                  child: Tooltip(
-                    message: '${signalOf(rssi).word} ($rssi dBm)',
-                    child: SignalBars(signalOf(rssi).bars),
+            )
+          else
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Disconnect ${widget.unitName}?',
+                    maxLines: 2,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: dark
+                          ? const Color(0xFFF1E4D6)
+                          : const Color(0xFF1A1A1A),
+                    ),
                   ),
-                );
-              }),
-          ],
-        ),
-        AnimatedSize(
-          duration: const Duration(milliseconds: 280),
-          curve: const Cubic(.22, .61, .36, 1),
-          alignment: Alignment.topLeft,
-          child: _showId
-              ? Text(
-                  widget.id,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    color: sub,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+                TextButton(
+                  onPressed: () => setState(() => _ask = false),
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: 4),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFFB4533F),
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size(0, 40),
+                    shape: const StadiumBorder(),
                   ),
-                )
-              : const SizedBox(width: double.infinity),
-        ),
-      ],
+                  onPressed: () {
+                    setState(() => _ask = false);
+                    widget.onDisconnect();
+                  },
+                  child: const Text('Disconnect'),
+                ),
+              ],
+            ),
+          if (widget.mac.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                widget.mac,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: sub,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          if (widget.transportLabel == 'BLE')
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'With Auto-connect on, this phone connects it again when it is '
+                'nearby.',
+                style: TextStyle(fontSize: 11.5, height: 1.4, color: sub),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -3674,7 +4448,25 @@ class _SessionDeviceSetupCard extends StatelessWidget {
   /// BLE units: the Bluetooth id, for the signal bars in the header.
   final String? bleId;
 
+  // v7 per-unit planning (refDesign only)
+  final UnitPadPlan? plan;
+  final bool planOpen;
+  final VoidCallback? onTogglePlan;
+  final Widget? planBody;
+  final VoidCallback? onRename;
+
+  /// "9:00": the protocol's length (m:ss).
+  final String timeText;
+  final Widget? whoChip;
+
   const _SessionDeviceSetupCard({
+    this.plan,
+    this.planOpen = false,
+    this.onTogglePlan,
+    this.planBody,
+    this.onRename,
+    this.timeText = '',
+    this.whoChip,
     required this.icon,
     required this.transportLabel,
     required this.name,
@@ -4357,6 +5149,8 @@ class _SessionAdvancedSettingsPanel extends StatelessWidget {
                 min: vibMinHz,
                 max: vibMaxHz - 1,
                 divisions: (vibMaxHz - 1).toInt(),
+                rangeMin: vibMinHz,
+                rangeMax: vibMaxHz,
                 onChanged: (value) {
                   var newMin = value;
                   var newMax = settings.vibMax;
@@ -4380,6 +5174,8 @@ class _SessionAdvancedSettingsPanel extends StatelessWidget {
                 min: vibMinHz + 1,
                 max: vibMaxHz,
                 divisions: (vibMaxHz - 1).toInt(),
+                rangeMin: vibMinHz,
+                rangeMax: vibMaxHz,
                 onChanged: (value) {
                   var newMax = value;
                   var newMin = settings.vibMin;
@@ -5186,7 +5982,7 @@ class _ProtocolRow extends StatelessWidget {
     // description and goal.
     final minutes = protocol.totalDuration == null
         ? null
-        : '${(protocol.totalDuration!.inSeconds / 60).round()} min';
+        : clockMss(protocol.totalDuration!.inSeconds);
     final detail = [
       if (protocol.description.trim().isNotEmpty) protocol.description.trim(),
       if (protocol.goalTagName?.isNotEmpty ?? false) protocol.goalTagName!,
@@ -5357,6 +6153,14 @@ class _DeviceSessionCardData {
   });
 }
 
+/// Test hook: the compact Activation/Recovery switch that shares the
+/// client line.
+@visibleForTesting
+Widget debugSupportSwitch({String goal = kSupportActivation}) => SizedBox(
+      width: 188,
+      child: _SupportRow(goal: goal, onChanged: (_) {}, compact: true),
+    );
+
 /// Builds one Session Plan unit card in its v6 design, for layout tests and
 /// previews. The Session tab itself builds these through
 /// `_buildSessionSetupCard`; this only exposes the same widget.
@@ -5375,9 +6179,22 @@ Widget debugSessionUnitCard({
   AdvancedSettings? advanced,
   bool protocolPlus = false,
   ValueChanged<AdvancedSettings>? onChangeAdvanced,
+  UnitPadPlan? plan,
+  String timeText = '9:00',
 }) {
   final change = onChangeAdvanced ?? (_) {};
-  return _SessionDeviceSetupCard(
+  // v7: the start delay sits in the open pad placement body
+  final open = onChangeStartDelay != null && !isRunning && !isPendingStop;
+  return ProviderScope(
+      child: _SessionDeviceSetupCard(
+    plan: plan,
+    timeText: isRunning ? '' : timeText,
+    planOpen: open,
+    onTogglePlan: () {},
+    planBody: open
+        ? PlanDelayStepper(seconds: startDelay, onChanged: onChangeStartDelay)
+        : null,
+    onRename: () {},
     icon: Icons.bluetooth_rounded,
     transportLabel: 'BLE',
     name: name,
@@ -5406,7 +6223,7 @@ Widget debugSessionUnitCard({
     onChangeStartDelay: onChangeStartDelay,
     onLocate: () {},
     refDesign: true,
-  );
+  ));
 }
 
 /// Opens the Session Plan protocol picker, for tests and previews. The

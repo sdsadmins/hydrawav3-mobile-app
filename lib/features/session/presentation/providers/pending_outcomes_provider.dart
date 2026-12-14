@@ -10,6 +10,7 @@ import '../../data/session_repository.dart';
 import '../../domain/pending_session_outcome_model.dart';
 import '../../domain/question_answer_model.dart';
 import '../../domain/session_model.dart';
+import 'check_in_no_provider.dart';
 
 /// Queue of completed sessions awaiting a post-session outcomes review.
 ///
@@ -130,6 +131,7 @@ class PendingOutcomesNotifier
     state = [
       for (final e in state) e.sessionId == sessionId ? answered : e,
     ];
+    if (!isRetry) _ref.read(checkInNoProvider.notifier).record(entry, outcomes);
     await _save();
 
     final userId = _ref.read(authStateProvider).user?.id;
@@ -146,6 +148,7 @@ class PendingOutcomesNotifier
       // session (and its outcome check) shows up straight away instead of on
       // the next cold start.
       _ref.invalidate(allSessionsProvider);
+      _ref.invalidate(guestHistoryProvider);
     } else {
       appLogger.w('Finalize POST failed; kept $sessionId (answered) for retry');
     }

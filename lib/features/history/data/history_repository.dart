@@ -106,7 +106,28 @@ class HistoryPagingNotifier extends StateNotifier<HistoryPageState> {
   }
 
   final Ref _ref;
-  static const _perPage = 10;
+  static const _perPage = 50;
+
+  /// Keep fetching until this many of the practitioner's own sessions turn
+  /// up: the pages hold the whole organization's, so one page can have none
+  /// of theirs (the list then read "No sessions yet").
+  static const _enough = 20;
+
+  Future<({List<SessionHistoryItem> items, int page, bool hasMore})> _fetch(
+      String orgId, int from) async {
+    final own = <SessionHistoryItem>[];
+    var page = from;
+    while (true) {
+      final result = await _ref
+          .read(historyRepositoryProvider)
+          .getAllSessions(orgId, page: page, perPage: _perPage);
+      own.addAll(_filterOwn(result.items));
+      if (!mounted || !result.hasNextPage || own.length >= _enough) {
+        return (items: own, page: page, hasMore: result.hasNextPage);
+      }
+      page++;
+    }
+  }
 
   String? get _organizationId => _ref.read(authStateProvider).selectedOrgId;
   String? get _userId => _ref.read(authStateProvider).user?.id;
@@ -125,15 +146,15 @@ class HistoryPagingNotifier extends StateNotifier<HistoryPageState> {
     }
     state = const HistoryPageState(isLoading: true);
     try {
-      final result = await _ref
-          .read(historyRepositoryProvider)
-          .getAllSessions(orgId, page: 1, perPage: _perPage);
+      final got = await _fetch(orgId, 1);
+      if (!mounted) return;
       state = HistoryPageState(
-        items: _filterOwn(result.items),
-        page: 1,
-        hasMore: result.hasNextPage,
+        items: got.items,
+        page: got.page,
+        hasMore: got.hasMore,
       );
     } catch (e) {
+      if (!mounted) return;
       state = HistoryPageState(error: e, hasMore: false);
     }
   }
@@ -146,17 +167,16 @@ class HistoryPagingNotifier extends StateNotifier<HistoryPageState> {
     if (orgId == null || orgId.isEmpty) return;
     state = state.copyWith(isLoadingMore: true, clearError: true);
     try {
-      final nextPage = state.page + 1;
-      final result = await _ref
-          .read(historyRepositoryProvider)
-          .getAllSessions(orgId, page: nextPage, perPage: _perPage);
+      final got = await _fetch(orgId, state.page + 1);
+      if (!mounted) return;
       state = state.copyWith(
-        items: [...state.items, ..._filterOwn(result.items)],
-        page: nextPage,
-        hasMore: result.hasNextPage,
+        items: [...state.items, ...got.items],
+        page: got.page,
+        hasMore: got.hasMore,
         isLoadingMore: false,
       );
     } catch (e) {
+      if (!mounted) return;
       // Leave existing items in place — only surface the error via a flag
       // the list can show as a small inline retry, not a full-screen error.
       state = state.copyWith(isLoadingMore: false, error: e);
@@ -192,6 +212,24 @@ final clientHistoryProvider =
     return bd.compareTo(ad);
   });
   return list;
+});
+
+/// The signed-in practitioner's recent Guest sessions, newest first, from
+/// the newest page of the organization's history (v7 KV "Last guest
+/// session").
+final guestHistoryProvider =
+    FutureProvider.autoDispose<List<SessionHistoryItem>>((ref) async {
+  final orgId = ref.watch(authStateProvider.select((a) => a.selectedOrgId));
+  final userId = ref.watch(authStateProvider.select((a) => a.user?.id));
+  if (orgId == null || orgId.isEmpty) return const [];
+  final page = await ref
+      .read(historyRepositoryProvider)
+      .getAllSessions(orgId, page: 1, perPage: 100);
+  return page.items
+      .where((s) =>
+          s.isGuest &&
+          (userId == null || userId.isEmpty || s.createdBy == userId))
+      .toList();
 });
 
 class HistoryRepository {

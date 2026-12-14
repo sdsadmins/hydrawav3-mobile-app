@@ -8,7 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hydrawav3/features/session/presentation/widgets/live_calm_view.dart';
 
 /// Live screen "Simple" view (v6 `30-calm`): ring + time + stage + treatment
-/// per unit, and "Hold to return" — a tap does nothing, a 0.9s hold exits.
+/// per unit, and one page per person, and "Tap for controls" leaves it.
 void main() {
   const one = LiveCalmUnit(
     unit: 'Hydra-Mobile',
@@ -45,7 +45,11 @@ void main() {
       builder: (c, child) => RepaintBoundary(child: child),
       home: Scaffold(
         body: LiveCalmView(
-            read: () => units, onExit: onExit ?? () {}, who: who),
+            read: () => [
+                  for (final u in units)
+                    u.who == null ? u.withPerson(who, who) : u
+                ],
+            onExit: onExit ?? () {}),
       ),
     ));
     await tester.pump(const Duration(milliseconds: 300));
@@ -86,23 +90,31 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a tap does not exit; a 0.9s hold does', (tester) async {
+  testWidgets('one page per client; guests share one', (tester) async {
+    await pump(tester, [
+      one.withPerson('Malik Carter', 'c1'),
+      two.withPerson('Guest', null),
+      one.withPerson('Guest', null),
+    ]);
+    expect(find.text('2 clients · 3 sessions'), findsOneWidget);
+    expect(find.text('Malik Carter'), findsOneWidget);
+    expect(find.text('Guest'), findsNothing);
+    await shot(tester, 'calm_pages');
+    await tester.drag(find.byType(PageView), const Offset(-380, 0));
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('Guest'), findsOneWidget);
+    expect(find.text('Malik Carter'), findsNothing);
+    expect(find.text('UNIT 2'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a tap returns to the controls', (tester) async {
     var exits = 0;
     await pump(tester, const [one], onExit: () => exits++);
-    await tester.tap(find.text('Hold to return'));
-    await tester.pump(const Duration(milliseconds: 950));
-    expect(exits, 0);
-
-    final g = await tester.startGesture(
-        tester.getCenter(find.text('Hold to return')));
-    for (var k = 0; k < 5; k++) {
-      await tester.pump(const Duration(milliseconds: 100));
-    }
-    expect(exits, 0); // half-way: still here
-    for (var k = 0; k < 7; k++) {
-      await tester.pump(const Duration(milliseconds: 100));
-    }
+    await tester.tap(find.text('Tap for controls'));
+    await tester.pump();
     expect(exits, 1);
-    await g.up();
   });
 }

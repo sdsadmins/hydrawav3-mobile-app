@@ -166,6 +166,9 @@ final protocolSelectionOptionsProvider =
 
 final goalTagListProvider = FutureProvider<List<GoalTagOption>>((ref) async {
   final repository = ref.read(protocolRepositoryProvider);
+  // Re-fetch after login / org change, like protocolListProvider: without it
+  // a 401 cached before (re)login left the Hub with every protocol in "Other".
+  ref.watch(authStateProvider);
   return repository.getGoalTags();
 });
 

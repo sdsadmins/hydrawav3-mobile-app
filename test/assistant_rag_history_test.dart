@@ -124,8 +124,8 @@ void main() {
     }
     final rag = await pump(tester);
     expect(rag.saved, isEmpty);
-    // header: the labelled History button
-    expect(find.text('History'), findsOneWidget);
+    // header: the History button
+    expect(find.byIcon(Icons.history_rounded), findsOneWidget);
     final dir = Platform.environment['SHOTS'];
     if (dir != null) {
       final ro = tester.renderObject<RenderRepaintBoundary>(

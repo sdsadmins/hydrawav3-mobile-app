@@ -12,6 +12,8 @@ import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../ai_report/presentation/widgets/client_reports_section.dart';
 import '../../../history/data/history_repository.dart';
 import '../../../history/domain/session_history_model.dart';
+import '../../../history/presentation/screens/history_list_screen.dart'
+    show CheckInPill;
 import '../../domain/client_model.dart';
 import '../providers/client_providers.dart';
 import '../widgets/edit_client_sheet.dart';
@@ -230,7 +232,7 @@ class ClientDetailScreen extends ConsumerWidget {
 
 // ---------------------------------------------------------------------------
 
-/// Sessions · improvement rate · assessments, from this client's own history.
+/// Sessions · check-in yes % · assessments, from this client's own history.
 class _StatTiles extends StatelessWidget {
   final AsyncValue<List<SessionHistoryItem>> history;
   const _StatTiles({required this.history});
@@ -239,15 +241,11 @@ class _StatTiles extends StatelessWidget {
   Widget build(BuildContext context) {
     final sessions = history.valueOrNull ?? const <SessionHistoryItem>[];
 
-    var scored = 0;
-    var improved = 0;
-    for (final s in sessions) {
-      for (final d in s.discomfortAreas) {
-        if (d.discomfortBefore == null || d.discomfortAfter == null) continue;
-        scored++;
-        if (d.discomfortAfter! < d.discomfortBefore!) improved++;
-      }
-    }
+    final checks = [
+      for (final s in sessions)
+        if (s.checkIn != null) s.checkIn!,
+    ];
+    final yes = checks.where((v) => v).length;
 
     return IntrinsicHeight(
       child: Row(
@@ -258,11 +256,11 @@ class _StatTiles extends StatelessWidget {
           const SizedBox(width: HwSpace.s3),
           Expanded(
             child: _Tile(
-              // Nothing scored yet → an em-dash, never a fabricated 0%.
-              value: scored == 0
-                  ? '--'
-                  : '${((improved / scored) * 100).round()}%',
-              label: 'Improved',
+              // Nobody answered yet → a dash, never a fabricated 0%.
+              value: checks.isEmpty
+                  ? '—'
+                  : '${((yes / checks.length) * 100).round()}%',
+              label: 'Check-in yes',
               tone: _Tone.good,
             ),
           ),
@@ -742,32 +740,13 @@ class _SessionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final first = session.protocols.isEmpty ? null : session.protocols.first;
-
-    var scored = 0;
-    var improved = 0;
-    for (final d in session.discomfortAreas) {
-      if (d.discomfortBefore == null || d.discomfortAfter == null) continue;
-      scored++;
-      if (d.discomfortAfter! < d.discomfortBefore!) improved++;
-    }
+    final at = session.createdAt;
 
     return HwRow(
       title: first?.protocol ?? 'Session',
-      subtitle: _stamp(session.createdAt),
-      trailing: scored == 0
-          ? const HwPill('no check')
-          : improved > 0
-              ? const HwPill('improved ✓', tone: HwPillTone.good)
-              : const HwPill('no change', tone: HwPillTone.low),
+      subtitle: at == null ? null : '${dayLabel(at)} · ${clockLabel(at)}',
+      trailing: CheckInPill(session),
       onTap: () => context.push('/history/${session.id}', extra: session),
     );
-  }
-
-  static String _stamp(DateTime? at) {
-    if (at == null) return '';
-    final l = at.toLocal();
-    String two(int v) => v.toString().padLeft(2, '0');
-    return '${l.year}-${two(l.month)}-${two(l.day)} · '
-        '${two(l.hour)}:${two(l.minute)}';
   }
 }

@@ -35,9 +35,9 @@ class PreferencesService {
   Future<void> setLastDeviceId(String id) =>
       _prefs.setString(_lastDeviceIdKey, id);
 
-  // Theme mode: 'light', 'dark', 'system'. Defaults to light so a first-time
-  // user always opens in light mode regardless of the device theme.
-  String get themeMode => _prefs.getString(_themeModeKey) ?? 'light';
+  // Theme mode: 'light', 'dark', 'system'. v7 (F0-theme): dark is the default
+  // for anyone who never picked one; a saved choice always wins.
+  String get themeMode => _prefs.getString(_themeModeKey) ?? 'dark';
   Future<void> setThemeMode(String mode) =>
       _prefs.setString(_themeModeKey, mode);
 

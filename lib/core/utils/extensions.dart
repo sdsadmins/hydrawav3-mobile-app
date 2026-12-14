@@ -94,3 +94,9 @@ extension DurationExtensions on Duration {
     return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
   }
 }
+
+/// A protocol's time, always m:ss ("9:00", "17:15").
+String clockMss(int seconds) {
+  final t = seconds < 0 ? 0 : seconds;
+  return '${t ~/ 60}:${(t % 60).toString().padLeft(2, '0')}';
+}

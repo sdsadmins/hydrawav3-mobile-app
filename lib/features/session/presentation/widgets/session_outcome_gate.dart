@@ -6,10 +6,34 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/router/app_router.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/utils/logger.dart';
-import '../../domain/active_session_model.dart';
+import '../../domain/active_session_model.dart' hide SessionStatus;
 import '../../domain/pending_session_outcome_model.dart';
+import '../../domain/session_model.dart' show SessionStatus;
+import '../../services/session_engine.dart';
 import '../providers/active_sessions_provider.dart';
 import '../providers/pending_outcomes_provider.dart';
+
+/// The time left on a run that is still going, or null when its engine doesn't
+/// say it is.
+///
+/// Wall-clock alone can't tell a late session from a paused one, so the
+/// watchdog asks the engine first. [held] means the clock is stopped on
+/// purpose — paused, or waiting for a unit to come back in range.
+({Duration left, bool held})? runStillGoing(SessionEngineState s) {
+  Duration? left;
+  var held = false;
+  s.deviceStatuses.forEach((id, st) {
+    final paused = st == SessionStatus.paused;
+    if (!paused && st != SessionStatus.running) return;
+    final t = s.deviceTimers[id];
+    final waiting = paused || s.protocolPlusAwaitingReconnectByDevice[id] == true;
+    if (waiting) held = true;
+    final r = t?.remaining ?? Duration.zero;
+    if (left == null || r > left!) left = r;
+  });
+  if (left == null || (!held && left == Duration.zero)) return null;
+  return (left: left!, held: held);
+}
 
 /// App-wide presenter for the post-session screen.
 ///
@@ -71,6 +95,13 @@ class _SessionOutcomeGateState extends ConsumerState<SessionOutcomeGate> {
   /// that completes/stops correctly through the existing mechanisms.
   Timer? _watchdog;
 
+  /// Time left per running session at the last watchdog tick. A clock that is
+  /// still moving is a run that is still going.
+  final Map<String, Duration> _lastLeft = {};
+
+  /// Sessions the watchdog already queued — never twice for one run.
+  final Set<String> _forced = {};
+
   /// How long past its expected end a session must be before the watchdog
   /// force-queues it — generous enough that it never races the normal path
   /// (which reacts within ~1s), tight enough that a genuinely missed
@@ -105,13 +136,34 @@ class _SessionOutcomeGateState extends ConsumerState<SessionOutcomeGate> {
         Duration(seconds: session.totalDurationSeconds) + _watchdogGrace,
       );
       if (now.isBefore(expectedEnd)) continue; // not overdue yet
+      // Past its planned end, but paused, or paused/restarted earlier and still
+      // counting down: that run is not over. Ending it here used to save a
+      // paused session as a finished guest one.
+      final provider = sessionEngineFamilyProvider(session.id);
+      final going = runStillGoing(ref.read(provider));
+      final before = _lastLeft.remove(session.id);
+      if (going != null) {
+        _lastLeft[session.id] = going.left;
+        // A clock that has stopped without being held is a stuck run — that's
+        // what this watchdog is for, so let it through.
+        if (going.held || before == null || before != going.left) continue;
+      }
+      // Already saved once this run: queuing it again would log it twice.
+      final engine = ref.read(provider.notifier);
+      if (engine.outcomeQueued || !_forced.add(session.id)) continue;
       appLogger.w(
         '🩺 OUTCOME-DEBUG: watchdog — session ${session.id} '
         '(${session.protocolName}) is ${now.difference(expectedEnd).inSeconds}s '
         'past its expected end and was never queued by the normal path — '
         'force-queuing now',
       );
-      unawaited(outcomes.enqueue(_minimalPendingOutcome(session)));
+      // The engine's own snapshot knows the client and the questions; the thin
+      // one is only for a run it can't describe.
+      engine.enqueuePendingOutcome();
+      if (!outcomes.contains(session.id)) {
+        unawaited(outcomes
+            .enqueue(_minimalPendingOutcome(session, engine.clientId)));
+      }
     }
     // Re-attempt presenting anything still queued and unanswered. Safe to
     // call every tick: _onQueueChanged only ever acts on an entry that
@@ -128,12 +180,15 @@ class _SessionOutcomeGateState extends ConsumerState<SessionOutcomeGate> {
   /// after-screen falls back to its plain "session logged" card instead of
   /// asking questions — still a real, functioning post-session screen, and
   /// the session still gets a proper history entry either way.
-  PendingSessionOutcome _minimalPendingOutcome(ActiveSession session) {
+  PendingSessionOutcome _minimalPendingOutcome(
+      ActiveSession session, String? clientId) {
     return PendingSessionOutcome(
       sessionId: session.id,
       protocolId: session.protocolId,
       protocolName: session.protocolName,
       deviceIds: session.deviceIds,
+      clientId: clientId,
+      clientType: clientId != null ? 'client' : 'guest',
       totalDurationSeconds: session.totalDurationSeconds,
       elapsedSeconds: session.elapsedSeconds,
       createdAt: session.createdAt,

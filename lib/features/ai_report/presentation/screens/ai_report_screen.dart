@@ -10,6 +10,7 @@ import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/hw_tokens.dart';
 import '../../../../core/theme/widgets/hw_primitives.dart';
 import '../../data/ai_report_pdf.dart';
+import '../../domain/pain_guard.dart';
 import '../../domain/report_summary.dart';
 import '../ai_report_style.dart';
 import '../widgets/report_sections.dart';
@@ -46,6 +47,7 @@ class _AiReportScreenState extends State<AiReportScreen> {
     final data = raw == null ? null : HydraReport.normalize(raw);
     final empty = data == null || data.isEmpty;
     final subtitle = raw == null ? '' : reportSubtitle(raw);
+    final guarded = painGuardOn(reportDiscomfort(raw));
 
     return Scaffold(
       backgroundColor: p.bg,
@@ -80,12 +82,27 @@ class _AiReportScreenState extends State<AiReportScreen> {
                           onSelected: (i) => setState(() => _tab = i),
                         ),
                         const SizedBox(height: HwSpace.s4),
+                        if (guarded) ...[
+                          _painGuardCard(p),
+                          const SizedBox(height: HwSpace.s4),
+                        ],
                         ...(_tab == 0
                             ? reportSpecSections(context, data)
                             : _practitionerSections(data)),
                         _disclaimer(p, data),
                         const SizedBox(height: HwSpace.s3),
-                        _actionRow(data),
+                        _actionRow(data, guarded: guarded),
+                        if (guarded) ...[
+                          const SizedBox(height: HwSpace.s2),
+                          Text(
+                            kPainGuardReason,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                                fontSize: HwType.eyebrow,
+                                height: 1.5,
+                                color: p.ink3),
+                          ),
+                        ],
                       ],
                     ),
             ),
@@ -113,8 +130,31 @@ class _AiReportScreenState extends State<AiReportScreen> {
         ),
       );
 
+  /// v7 `.v73pain-note`.
+  Widget _painGuardCard(RefPalette p) => HwCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              kPainGuardTitle,
+              style: TextStyle(
+                fontSize: HwType.lg,
+                fontWeight: FontWeight.w700,
+                color: p.ink,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              kPainGuardText,
+              style: TextStyle(
+                  fontSize: HwType.cap, height: 1.5, color: p.ink2),
+            ),
+          ],
+        ),
+      );
+
   /// The spec's `.btnrow`: PDF · QR share · Start session.
-  Widget _actionRow(Map<String, dynamic> data) {
+  Widget _actionRow(Map<String, dynamic> data, {bool guarded = false}) {
     return Row(
       children: [
         Expanded(
@@ -142,11 +182,15 @@ class _AiReportScreenState extends State<AiReportScreen> {
         ),
         const SizedBox(width: HwSpace.s2),
         Expanded(
-          child: HwButton(
-            label: 'Start session',
-            // Hands off to device selection rather than starting anything — a
-            // report should never silently power a device.
-            onTap: () => context.go(RoutePaths.devices),
+          child: Semantics(
+            enabled: !guarded,
+            child: HwButton(
+              label: 'Start session',
+              // Hands off to device selection rather than starting anything — a
+              // report should never silently power a device. Off under the pain
+              // guard.
+              onTap: guarded ? null : () => context.go(RoutePaths.devices),
+            ),
           ),
         ),
       ],

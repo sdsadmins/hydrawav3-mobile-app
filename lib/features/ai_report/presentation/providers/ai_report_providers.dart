@@ -6,6 +6,7 @@ import '../../../clients/presentation/providers/client_providers.dart';
 import '../../../intake/domain/intake_models.dart';
 import '../../../intake/presentation/providers/guided_assessment_provider.dart';
 import '../../data/ai_report_repository.dart';
+import '../../domain/pain_guard.dart';
 
 enum AiReportPhase { analyzing, processing, persisting, done, error }
 
@@ -141,7 +142,14 @@ class AiReportGenerationNotifier extends StateNotifier<List<AiReportJob>> {
               }
             },
           );
-      _patch(id, (j) => j.copyWith(phase: AiReportPhase.done, report: report));
+      // The result has no answers in it, so keep the score for the pain guard.
+      final discomfort = assessmentDiscomfort(intake);
+      final withScore = <String, dynamic>{
+        ...report,
+        if (discomfort != null) kReportedDiscomfortKey: discomfort,
+      };
+      _patch(id,
+          (j) => j.copyWith(phase: AiReportPhase.done, report: withScore));
     } catch (e) {
       _patch(
         id,

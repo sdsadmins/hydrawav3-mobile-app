@@ -14,6 +14,10 @@ import '../../domain/session_coach_models.dart';
 class CoachBodyController {
   _CoachBodyViewState? _s;
   void setView(String view) => _s?._setView(view);
+
+  /// Camera distance × [factor] (<1 closer, >1 further), the viewer's own
+  /// `zoom()` — the v7 full window's + / − buttons.
+  void zoom(double factor) => _s?._zoom(factor);
 }
 
 /// The Session Coach's 3D body: the SAME Z-Anatomy viewer the admin places the
@@ -25,6 +29,11 @@ class CoachBodyController {
 /// Deliberately separate from `AnatomySceneView` / `PadAnatomyView`: those
 /// drive a different build of the viewer and are left untouched.
 class CoachBodyView extends StatefulWidget {
+  /// Tests only: widget tests have no web view, so the 3D stage is drawn as
+  /// its empty backdrop instead. Never set in the app.
+  @visibleForTesting
+  static bool debugNoWebView = false;
+
   /// The selected set's markers (`{id, type, position, normal, …}`).
   final List<Map<String, dynamic>> markers;
 
@@ -85,6 +94,7 @@ class _CoachBodyViewState extends State<CoachBodyView> {
   void initState() {
     super.initState();
     widget.controller?._s = this;
+    if (CoachBodyView.debugNoWebView) return;
     _startServer();
   }
 
@@ -130,30 +140,55 @@ class _CoachBodyViewState extends State<CoachBodyView> {
     } catch (_) {}
   }
 
-  /// The viewer reports `ready` through `getState()` once the model is parsed.
+  /// Set while [_finishReady] runs, so the event and the poll can't both
+  /// set the viewer up.
+  bool _finishing = false;
+
+  /// The viewer's own events (`coach_viewer.html` → `hwViewer` handler):
+  /// "ready" the moment the model is parsed — no waiting for the next poll.
+  void _onViewerEvent(List<dynamic> args) {
+    if (args.isEmpty) return;
+    try {
+      final raw = args.first;
+      final msg = raw is String ? jsonDecode(raw) : raw;
+      if (msg is! Map) return;
+      if (msg['type'] == 'ready') _finishReady();
+    } catch (_) {}
+  }
+
+  /// Fallback for the event: the viewer also reports `ready` through
+  /// `getState()` once the model is parsed.
   Future<void> _whenReady() async {
     for (var i = 0; i < 150 && mounted; i++) {
+      if (_ready || _finishing) return;
       final raw = await _controller?.evaluateJavascript(
           source: 'window.getState ? window.getState() : null');
       if (raw is String && raw.contains('"ready":true')) {
-        await _eval('window.setReadOnly(true)');
-        await _eval('window.setPalette(false)');
-        if (widget.lightStage) {
-          final dark =
-              mounted && Theme.of(context).brightness == Brightness.dark;
-          await _eval(
-              "window.setBackground && window.setBackground('${stageCss(dark)}')");
-        }
-        if (!mounted) return;
-        setState(() => _ready = true);
-        await _highlightMuscles();
-        await _loadMarkers();
-        if (_view != 'front') await _eval("window.setView('$_view')");
+        await _finishReady();
         return;
       }
       await Future<void>.delayed(const Duration(milliseconds: 200));
     }
-    if (mounted && !_ready) setState(() => _error = '3D model didn’t load.');
+    if (mounted && !_ready && !_finishing) {
+      setState(() => _error = '3D model didn’t load.');
+    }
+  }
+
+  Future<void> _finishReady() async {
+    if (_ready || _finishing || !mounted) return;
+    _finishing = true;
+    await _eval('window.setReadOnly(true)');
+    await _eval('window.setPalette(false)');
+    if (widget.lightStage) {
+      final dark = mounted && Theme.of(context).brightness == Brightness.dark;
+      await _eval(
+          "window.setBackground && window.setBackground('${stageCss(dark)}')");
+    }
+    if (!mounted) return;
+    setState(() => _ready = true);
+    await _highlightMuscles();
+    await _loadMarkers();
+    if (_view != 'front') await _eval("window.setView('$_view')");
   }
 
   Future<void> _loadMarkers() =>
@@ -161,6 +196,10 @@ class _CoachBodyViewState extends State<CoachBodyView> {
 
   Future<void> _highlightMuscles() => _eval(
       'window.highlightMuscles && window.highlightMuscles(${jsonEncode(widget.muscleHighlights)})');
+
+  void _zoom(double f) {
+    if (_ready) _eval('window.zoom && window.zoom($f)');
+  }
 
   /// A side view, re-centred on the body (so a pan doesn't carry over).
   void _setView(String v) {
@@ -223,7 +262,13 @@ class _CoachBodyViewState extends State<CoachBodyView> {
                       EagerGestureRecognizer.new,
                     ),
                   },
-                  onWebViewCreated: (c) => _controller = c,
+                  onWebViewCreated: (c) {
+                    _controller = c;
+                    c.addJavaScriptHandler(
+                      handlerName: 'hwViewer',
+                      callback: _onViewerEvent,
+                    );
+                  },
                   onLoadStop: (c, url) => _whenReady(),
                   onConsoleMessage: (c, msg) =>
                       appLogger.i('[CoachBody JS] ${msg.message}'),

@@ -1,39 +1,34 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/hw_tokens.dart';
+import '../../../../core/theme/widgets/hw_primitives.dart';
+import '../../../../core/theme/widgets/hw_tablet.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../clients/domain/client_model.dart';
 import '../../../clients/presentation/providers/client_providers.dart';
-import '../../../devices/presentation/widgets/plan_sheet.dart';
-import '../../../devices/presentation/widgets/session_plan_widgets.dart';
 import '../../../history/data/history_repository.dart';
 import '../../../history/domain/session_history_model.dart';
-import '../../../home/presentation/providers/hub_stats_provider.dart';
 import '../../../home/presentation/widgets/hub_modules.dart'
     show watchHubUnitsReady;
 import '../../../payments/presentation/providers/token_balance_provider.dart';
-import '../../../../core/theme/widgets/hw_tablet.dart';
+import '../../../tour/app_tour.dart' show tourKey;
+import 'assistant_answers.dart';
+import 'assistant_plan.dart';
 
-/// v5 `58-assistant` — the Assistant's opening view on an empty
-/// conversation: a greeting card with today's real numbers and Start a
-/// session, the last people you worked with, and a grid of what the
-/// Assistant does. It goes away as soon as anything is said or tapped.
+/// v7.3 K5 + KZ — the Assistant's opening view on an empty conversation: the
+/// greeting, "Today" (only facts worth acting on) and a few questions to try.
+/// It goes away as soon as anything is said or tapped. The people and the
+/// shortcuts sit in [AssistantDock], above the typing box.
 class AssistantWelcomePanel extends ConsumerWidget {
-  final bool university;
-  final VoidCallback onPrepUser;
-  final VoidCallback onRecovery;
-  final VoidCallback onFindPads;
+  /// Asks a question, as if it was typed and sent.
+  final void Function(String question) onAsk;
 
-  const AssistantWelcomePanel({
-    super.key,
-    required this.university,
-    required this.onPrepUser,
-    required this.onRecovery,
-    required this.onFindPads,
-  });
+  const AssistantWelcomePanel({super.key, required this.onAsk});
 
   static String _greeting(DateTime now) {
     final h = now.hour;
@@ -42,288 +37,190 @@ class AssistantWelcomePanel extends ConsumerWidget {
     return 'Good evening';
   }
 
-  static String _when(DateTime? at) {
-    if (at == null) return '';
-    final d = at.toLocal();
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final day = DateTime(d.year, d.month, d.day);
-    final diff = today.difference(day).inDays;
-    if (diff <= 0) return 'today';
-    if (diff == 1) return 'yesterday';
-    const m = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-    return '${m[d.month - 1]} ${d.day}';
-  }
+  /// v7's pool, less "Which units are ready right now?": nothing can answer
+  /// that one yet, and the units are right there under Today.
+  static const _pool = [
+    'Where do I place the pads for lower back discomfort?',
+    'Who do I contact for technical support?',
+    'What suits a tight hamstring?',
+    'Can I run two units at once?',
+    'What did I run for this client last time?',
+    'How long is a recovery session?',
+    'Who still needs a session today?',
+  ];
 
-  /// The last three people with a session, most recent first.
-  static List<(Client, SessionHistoryItem)> _recent(
-      List<SessionHistoryItem> sessions, List<Client> clients) {
-    final byId = {for (final c in clients) c.id: c};
-    final sorted = [...sessions]..sort((a, b) =>
-        (b.createdAt ?? DateTime(0)).compareTo(a.createdAt ?? DateTime(0)));
-    final seen = <String>{};
-    final out = <(Client, SessionHistoryItem)>[];
-    for (final s in sorted) {
-      final id = s.clientId;
-      if (s.isGuest || id == null || id.isEmpty || !seen.add(id)) continue;
-      final c = byId[id];
-      if (c == null) continue;
-      out.add((c, s));
-      if (out.length == 3) break;
-    }
-    return out;
-  }
+  /// Three of them, picked once per app start.
+  static final List<String> _try =
+      ([..._pool]..shuffle(math.Random())).take(3).toList();
+
+  static const _howTo = 'How do I use the app?';
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = RefPalette.of(context);
+    final dark = Theme.of(context).brightness == Brightness.dark;
     final user = ref.watch(authStateProvider).user;
     final first = (user?.firstName?.trim().isNotEmpty ?? false)
         ? user!.firstName!.trim()
         : (user?.displayName ?? '').trim().split(' ').first;
-    final statsAsync = ref.watch(hubStatsProvider);
-    final stats = statsAsync.valueOrNull;
-    final prepData =
-        university ? ref.watch(gamePrepProvider(null)).valueOrNull : null;
-    // A team with no players on the roster yet reads as sessions today.
-    final prep = (prepData == null ||
-            prepData.prepped.length + prepData.left.length == 0)
-        ? null
-        : prepData;
+
+    // Today
+    final sessions = ref.watch(allSessionsProvider).valueOrNull;
+    final clients = ref.watch(clientListProvider).valueOrNull;
     final units = watchHubUnitsReady(ref);
     final credits = ref.watch(tokenBalanceProvider);
-    final sessionsAsync = ref.watch(allSessionsProvider);
-    final clientsAsync = ref.watch(clientListProvider);
-    final sessions = sessionsAsync.valueOrNull;
-    final clients = clientsAsync.valueOrNull;
-    // Still loading → hold the space instead of letting the rows (and the
-    // "sessions today" fact) pop in and push the page down a moment later.
-    final recentLoading = (sessions == null && sessionsAsync.isLoading) ||
-        (clients == null && clientsAsync.isLoading);
-    final factsLoading = stats == null && statsAsync.isLoading;
-    final recent = (sessions == null || clients == null)
-        ? const <(Client, SessionHistoryItem)>[]
-        : _recent(sessions, clients);
-
-    final strong = TextStyle(fontWeight: FontWeight.w800, color: p.ink);
-    final facts = <InlineSpan>[
-      if (prep != null) ...[
-        TextSpan(text: '${prep.prepped.length}', style: strong),
-        TextSpan(
-            text:
-                ' of ${prep.prepped.length + prep.left.length} prepped today'),
-      ] else if (stats != null) ...[
-        TextSpan(text: '${stats.sessionsToday}', style: strong),
-        TextSpan(text: ' session${stats.sessionsToday == 1 ? '' : 's'} today'),
-      ],
-      if (units.total > 0) ...[
-        const TextSpan(text: ' · '),
-        TextSpan(text: '${units.ready}', style: strong),
-        TextSpan(
-            text: ' of ${units.total} unit${units.total == 1 ? '' : 's'} '
-                'ready'),
-      ],
-      if (credits != null) ...[
-        const TextSpan(text: ' · '),
-        TextSpan(
-          text: credits == credits.roundToDouble()
+    final had = sessions == null ? null : clientsSeenToday(sessions);
+    final toGo = had == null || clients == null
+        ? 0
+        : clients.where((c) => !had.contains(c.id)).length;
+    final facts = <Widget>[
+      if (toGo > 0)
+        _Fact(
+          value: '$toGo',
+          label: toGo == 1
+              ? 'client still needs a session'
+              : 'clients still need a session',
+          onTap: () => onAsk('Who still needs a session today?'),
+        ),
+      if (units.total > 0)
+        _Fact(
+          value: '${units.connected}/${units.total}',
+          label: 'units connected',
+          warn: units.connected < units.total,
+          onTap: () => context.go(RoutePaths.devices),
+        ),
+      if (credits != null && credits <= 5)
+        _Fact(
+          value: credits == credits.roundToDouble()
               ? '${credits.round()}'
               : credits.toStringAsFixed(1),
-          style: strong,
+          label: 'credits left on your plan',
+          warn: true,
+          onTap: () => context.go(RoutePaths.settings),
         ),
-        const TextSpan(text: ' credits left on the plan'),
-      ],
-    ];
-    // Drop a leading separator when the first fact is missing.
-    if (facts.isNotEmpty &&
-        facts.first is TextSpan &&
-        (facts.first as TextSpan).text == ' · ') {
-      facts.removeAt(0);
-    }
-
-    void go(String path) => context.go(path);
-
-    // The squad tiles need a team roster (Game Prep). Clinic accounts see
-    // them as placeholders — the grid keeps the prototype's six tiles.
-    void teamsOnly() => ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Available on team accounts.')),
-        );
-
-    final tiles = <_Tile>[
-      _Tile(Icons.bolt_outlined, 'Prep a user', 'readiness then protocol',
-          onPrepUser),
-      _Tile(Icons.groups_outlined, 'Prep the squad', 'who still needs one',
-          university ? () => go(RoutePaths.home) : teamsOnly,
-          placeholder: !university),
-      _Tile(Icons.waves_rounded, 'Recovery', 'after training or a game',
-          onRecovery),
-      _Tile(Icons.scatter_plot_outlined, 'Find pad placements',
-          'Sun & Moon on the body', onFindPads),
-      _Tile(Icons.assignment_outlined, 'Game Ready board', 'the whole roster',
-          university ? () => go(RoutePaths.users) : teamsOnly,
-          placeholder: !university),
-      _Tile(Icons.history_rounded, 'Past sessions', 'history and outcomes',
-          () => go(RoutePaths.history)),
     ];
 
-    // Tablet (v6 `97-tablet`): the greeting card is a narrow centred card
-    // and the pick-up rows sit in the 680px reading column; the tiles keep
-    // the full width, two across. Phone is unchanged.
-    final tablet = HwTablet.of(context);
-    Widget column(double max, Widget child) => tablet
-        ? Center(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: max),
-              child: child,
-            ),
-          )
-        : child;
+    // Questions: about the person picked on the Session page, when there is one.
+    final picked = ref.watch(sessionClientModeProvider) == ClientMode.client
+        ? ref.watch(selectedClientProvider)
+        : null;
+    final questions = picked == null
+        ? _try
+        : () {
+            final f = picked.displayName.trim().split(RegExp(r'\s+')).first;
+            SessionHistoryItem? last;
+            for (final s in sessions ?? const <SessionHistoryItem>[]) {
+              if (s.clientId == picked.id &&
+                  (s.sessionCoach?.bodyPartName ?? '').isNotEmpty &&
+                  (last?.createdAt == null ||
+                      (s.createdAt?.isAfter(last!.createdAt!) ?? false))) {
+                last = s;
+              }
+            }
+            final area =
+                (last?.sessionCoach?.bodyPartName ?? 'lower back').toLowerCase();
+            return [
+              'What did I run for $f last time?',
+              'Does $f still need a session today?',
+              'Where do I place the pads for $f’s $area?',
+            ];
+          }();
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // ── greeting card ──────────────────────────────────────────────────
-        column(
-            420,
+    return Center(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: HwTablet.of(context) ? HwTablet.read : double.infinity,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
             Container(
-              padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 10),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(22),
-                border: Border.all(color: p.cardline),
+                border: Border.all(
+                    color: dark
+                        ? const Color.fromRGBO(222, 179, 147, .26)
+                        : p.cardline),
                 gradient: LinearGradient(
-                  begin: Alignment.topRight,
-                  end: Alignment.bottomLeft,
-                  colors: PlanTones.dark(context)
-                      ? const [Color(0xFF2A2420), Color(0xFF1C1F26)]
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: dark
+                      ? const [Color(0xFF243240), Color(0xFF18222A)]
                       : const [Color(0xFFF6E9DC), Color(0xFFFBF7F3)],
                 ),
-                boxShadow: p.shadow,
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    '${_greeting(DateTime.now())}${first.isEmpty ? '' : ', $first'}',
-                    style: TextStyle(
-                      fontSize: 21,
-                      fontWeight: FontWeight.w800,
-                      color: p.ink,
-                    ),
-                  ),
-                  if (factsLoading) ...[
-                    const SizedBox(height: 6),
-                    _LoadingBar(color: p.cardline, widthFactor: .8),
-                  ] else if (facts.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Text.rich(
-                      TextSpan(children: facts),
-                      style:
-                          TextStyle(fontSize: 14, height: 1.45, color: p.ink2),
-                    ),
-                  ],
-                  const SizedBox(height: 16),
-                  PlanPrimaryButton(
-                    label: '▶  Start a session',
-                    onTap: () => go(RoutePaths.devices),
-                  ),
-                ],
-              ),
-            )),
-
-        // ── pick up where you left off ─────────────────────────────────────
-        // A placeholder row while it loads, and a smooth grow/shrink when the
-        // real rows (or nothing) arrive.
-        AnimatedSize(
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOut,
-          alignment: Alignment.topCenter,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (recentLoading && recent.isEmpty) ...[
-                const SizedBox(height: 22),
-                const _Eyebrow('Pick up where you left off'),
-                column(
-                  HwTablet.read,
-                  Container(
-                    height: 58,
-                    margin: const EdgeInsets.only(bottom: 8),
-                    decoration: BoxDecoration(
-                      color: p.card,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: p.cardline),
-                    ),
-                  ),
+              child: Text(
+                '${_greeting(DateTime.now())}${first.isEmpty ? '' : ', $first'}',
+                style: TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -.19,
+                  color: p.ink,
                 ),
-              ] else if (recent.isNotEmpty) ...[
-                const SizedBox(height: 22),
-                const _Eyebrow('Pick up where you left off'),
-                for (final (c, s) in recent)
-                  column(
-                      HwTablet.read,
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: _PickUpRow(
-                          client: c,
-                          line: [
-                            if (s.protocols.isNotEmpty &&
-                                (s.protocols.first.protocol
-                                        ?.trim()
-                                        .isNotEmpty ??
-                                    false))
-                              s.protocols.first.protocol!.trim(),
-                            _when(s.createdAt),
-                          ].where((x) => x.isNotEmpty).join(' · '),
-                          onTap: () {
-                            // Session Plan with this person already selected.
-                            ref.read(selectedClientProvider.notifier).state = c;
-                            ref.read(sessionClientModeProvider.notifier).state =
-                                ClientMode.client;
-                            go(RoutePaths.devices);
-                          },
+              ),
+            ),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOut,
+              alignment: Alignment.topCenter,
+              child: facts.isEmpty
+                  ? const SizedBox(width: double.infinity)
+                  : Column(
+                      key: tourKey('assistant.today'),
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const SizedBox(height: 22),
+                        const _Eyebrow('Today'),
+                        IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (var i = 0; i < facts.length; i++) ...[
+                                if (i > 0) const SizedBox(width: 8),
+                                Expanded(child: facts[i]),
+                              ],
+                            ],
+                          ),
                         ),
-                      )),
+                      ],
+                    ),
+            ),
+            const CheckInNoCard(),
+            const SizedBox(height: 26),
+            Column(
+              key: tourKey('assistant.try'),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _Eyebrow(picked == null
+                    ? 'Try asking'
+                    : 'Ask about ${picked.displayName}'),
+                for (final q in [...questions, _howTo])
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: _Question(q, onTap: () => onAsk(q)),
+                  ),
               ],
-            ],
-          ),
+            ),
+          ],
         ),
-
-        // ── what I can do ──────────────────────────────────────────────────
-        const SizedBox(height: 18),
-        const _Eyebrow('What I can do'),
-        LayoutBuilder(builder: (context, c) {
-          final w = (c.maxWidth - 10) / 2;
-          return Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              for (final t in tiles) SizedBox(width: w, child: _TileCard(t)),
-            ],
-          );
-        }),
-        const SizedBox(height: 16),
-        Text(
-          'Or just ask — try “pads for a tight hamstring”.',
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 13, color: p.ink3),
-        ),
-        const SizedBox(height: 8),
-      ],
+      ),
     );
   }
+}
+
+/// Ids of the people with a session today.
+Set<String> clientsSeenToday(List<SessionHistoryItem> sessions) {
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  return {
+    for (final s in sessions)
+      if (!s.isGuest &&
+          s.clientId != null &&
+          s.createdAt != null &&
+          !s.createdAt!.isBefore(today))
+        s.clientId!,
+  };
 }
 
 class _Eyebrow extends StatelessWidget {
@@ -332,11 +229,11 @@ class _Eyebrow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(2, 0, 2, 10),
+        padding: const EdgeInsets.fromLTRB(2, 0, 2, 8),
         child: Text(
           text.toUpperCase(),
           style: TextStyle(
-            fontSize: 11.5,
+            fontSize: 11,
             fontWeight: FontWeight.w800,
             letterSpacing: 1.3,
             color: RefPalette.of(context).ink3,
@@ -345,82 +242,60 @@ class _Eyebrow extends StatelessWidget {
       );
 }
 
-class _PickUpRow extends StatelessWidget {
-  final Client client;
-  final String line;
+/// `.kz-fact`.
+class _Fact extends StatelessWidget {
+  final String value;
+  final String label;
+  final bool warn;
   final VoidCallback onTap;
-  const _PickUpRow({
-    required this.client,
-    required this.line,
+  const _Fact({
+    required this.value,
+    required this.label,
     required this.onTap,
+    this.warn = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final p = RefPalette.of(context);
-    final initials = client.displayName
-        .split(RegExp(r'\s+'))
-        .where((w) => w.isNotEmpty)
-        .take(2)
-        .map((w) => w[0].toUpperCase())
-        .join();
-    return Material(
-      color: p.card,
-      borderRadius: BorderRadius.circular(18),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(18),
+    return Semantics(
+      container: true,
+      button: true,
+      label: '$value $label',
+      excludeSemantics: true,
+      onTap: onTap,
+      child: HwPress(
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: p.cardline),
+            color: p.card,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: p.line),
           ),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 42,
-                height: 42,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: p.tanSoft,
-                  borderRadius: BorderRadius.circular(13),
-                ),
-                child: Text(
-                  initials.isEmpty ? '?' : initials,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w800,
-                    color: p.copperInk,
-                  ),
+              Text(
+                value,
+                style: TextStyle(
+                  fontSize: 20,
+                  height: 1.1,
+                  fontWeight: FontWeight.w800,
+                  color: warn ? p.copperInk : p.ink,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      client.displayName,
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: p.ink,
-                      ),
-                    ),
-                    if (line.isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        line,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 13, color: p.ink3),
-                      ),
-                    ],
-                  ],
+              const SizedBox(height: 3),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  height: 1.25,
+                  fontWeight: FontWeight.w600,
+                  color: p.ink3,
                 ),
               ),
-              Icon(Icons.chevron_right_rounded, color: p.ink3),
             ],
           ),
         ),
@@ -429,87 +304,36 @@ class _PickUpRow extends StatelessWidget {
   }
 }
 
-class _Tile {
-  final IconData icon;
-  final String title;
-  final String sub;
+/// `.v73x-q`: one suggested question, full width so none is cut short.
+class _Question extends StatelessWidget {
+  final String text;
   final VoidCallback onTap;
-
-  /// Shown but not available for this account (dimmed, "Teams" tag).
-  final bool placeholder;
-  const _Tile(this.icon, this.title, this.sub, this.onTap,
-      {this.placeholder = false});
-}
-
-class _TileCard extends StatelessWidget {
-  final _Tile t;
-  const _TileCard(this.t);
+  const _Question(this.text, {required this.onTap});
 
   @override
   Widget build(BuildContext context) {
     final p = RefPalette.of(context);
     return Semantics(
+      container: true,
       button: true,
-      label: t.placeholder
-          ? '${t.title}, available on team accounts'
-          : '${t.title}, ${t.sub}',
-      child: Material(
-        color: p.card,
-        borderRadius: BorderRadius.circular(18),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(18),
-          onTap: t.onTap,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 112),
-            padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: p.cardline),
-            ),
-            child: ExcludeSemantics(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(t.icon,
-                          size: 24, color: t.placeholder ? p.ink3 : p.ink2),
-                      const Spacer(),
-                      if (t.placeholder)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: p.bg2,
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            'Teams',
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w800,
-                              color: p.ink3,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    t.title,
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w800,
-                      color: t.placeholder ? p.ink3 : p.ink,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    t.sub,
-                    style: TextStyle(fontSize: 12.5, color: p.ink3),
-                  ),
-                ],
-              ),
+      child: HwPress(
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 44),
+          alignment: Alignment.centerLeft,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          decoration: BoxDecoration(
+            color: p.card2,
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(color: p.lineCtl),
+          ),
+          child: Text(
+            text,
+            style: TextStyle(
+              fontSize: 14,
+              height: 1.35,
+              fontWeight: FontWeight.w600,
+              color: p.ink,
             ),
           ),
         ),
@@ -518,25 +342,172 @@ class _TileCard extends StatelessWidget {
   }
 }
 
-/// A soft grey bar the height of one line of text, shown while a fact loads.
-class _LoadingBar extends StatelessWidget {
-  final Color color;
-  final double widthFactor;
-  const _LoadingBar({required this.color, this.widthFactor = 1});
+/// The one sideways row above the typing box: the last people you worked with,
+/// then what the Assistant does. Shown with the opening view only.
+class AssistantDock extends ConsumerWidget {
+  final bool university;
+  final VoidCallback onPrepUser;
+  final VoidCallback onRecovery;
+  final VoidCallback onFindPads;
+
+  const AssistantDock({
+    super.key,
+    required this.university,
+    required this.onPrepUser,
+    required this.onRecovery,
+    required this.onFindPads,
+  });
+
+  /// The last three people with a session, most recent first.
+  static List<Client> recent(
+      List<SessionHistoryItem> sessions, List<Client> clients) {
+    final byId = {for (final c in clients) c.id: c};
+    final sorted = [...sessions]..sort((a, b) =>
+        (b.createdAt ?? DateTime(0)).compareTo(a.createdAt ?? DateTime(0)));
+    final out = <Client>[];
+    for (final s in sorted) {
+      final c = byId[s.clientId];
+      if (s.isGuest || c == null || out.contains(c)) continue;
+      out.add(c);
+      if (out.length == 3) break;
+    }
+    return out;
+  }
 
   @override
-  Widget build(BuildContext context) => Align(
-        alignment: Alignment.centerLeft,
-        child: FractionallySizedBox(
-          widthFactor: widthFactor,
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = RefPalette.of(context);
+    final sessions = ref.watch(allSessionsProvider).valueOrNull;
+    final clients = ref.watch(clientListProvider).valueOrNull;
+    final people = sessions == null || clients == null
+        ? const <Client>[]
+        : recent(sessions, clients);
+
+    // The squad ones need a team roster; clinics see them dimmed.
+    void teamsOnly() => ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Available on team accounts.')),
+        );
+    final acts = <(String, VoidCallback, bool)>[
+      ('Prep a client', onPrepUser, true),
+      (
+        'Prep the squad',
+        university ? () => context.go(RoutePaths.home) : teamsOnly,
+        university
+      ),
+      ('Recovery', onRecovery, true),
+      ('Find pad placements', onFindPads, true),
+      (
+        'Game Ready board',
+        university ? () => context.go(RoutePaths.users) : teamsOnly,
+        university
+      ),
+      ('Past sessions', () => context.go(RoutePaths.history), true),
+    ];
+
+    return Container(
+      key: tourKey('assistant.dock'),
+      decoration: BoxDecoration(
+        color: p.bg,
+        border: Border(top: BorderSide(color: p.line)),
+      ),
+      child: ShaderMask(
+        // the right edge fades, so a half-cut chip reads as "more that way"
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (r) => const LinearGradient(
+          colors: [Colors.white, Colors.white, Colors.transparent],
+          stops: [0, .95, 1],
+        ).createShader(r),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.fromLTRB(12, 4, 24, 4),
+          child: Row(
+            children: [
+              for (final c in people)
+                _DockChip(
+                  label: c.displayName.trim().split(RegExp(r'\s+')).first,
+                  semantics: 'Set up a session for ${c.displayName}',
+                  avatar: c.displayName,
+                  onTap: () {
+                    // Session Plan with this person already selected.
+                    ref.read(selectedClientProvider.notifier).state = c;
+                    ref.read(sessionClientModeProvider.notifier).state =
+                        ClientMode.client;
+                    context.go(RoutePaths.devices);
+                  },
+                ),
+              if (people.isNotEmpty)
+                Container(
+                  width: 1,
+                  height: 30,
+                  margin: const EdgeInsets.only(left: 2, right: 10),
+                  color: p.line,
+                ),
+              for (final (label, onTap, on) in acts)
+                _DockChip(label: label, dim: !on, onTap: onTap),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DockChip extends StatelessWidget {
+  final String label;
+  final String? avatar;
+  final String? semantics;
+  final bool dim;
+  final VoidCallback onTap;
+  const _DockChip({
+    required this.label,
+    required this.onTap,
+    this.avatar,
+    this.semantics,
+    this.dim = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = RefPalette.of(context);
+    return Semantics(
+      container: true,
+      button: true,
+      label: semantics ?? (dim ? '$label, available on team accounts' : label),
+      excludeSemantics: true,
+      onTap: onTap,
+      child: HwPress(
+        onTap: onTap,
+        // 36 px pill in a 44 px touch area
+        child: Padding(
+          padding: const EdgeInsets.only(top: 4, bottom: 4, right: 8),
           child: Container(
-            height: 14,
-            margin: const EdgeInsets.symmetric(vertical: 3.5),
+            height: 36,
+            padding: EdgeInsets.only(left: avatar == null ? 12 : 6, right: 12),
             decoration: BoxDecoration(
-              color: color,
-              borderRadius: BorderRadius.circular(7),
+              color: p.card2,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: p.lineCtl),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (avatar != null) ...[
+                  AnswerAvatar(avatar!, size: 22),
+                  const SizedBox(width: 6),
+                ],
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: dim ? p.ink3 : p.ink,
+                  ),
+                ),
+              ],
             ),
           ),
         ),
-      );
+      ),
+    );
+  }
 }

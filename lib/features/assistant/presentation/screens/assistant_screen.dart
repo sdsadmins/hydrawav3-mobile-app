@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import '../../../tour/app_tour.dart'
+    show startAppTourFrom, startPageTour, tourKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dart:collection';
 
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/error/exceptions.dart';
+import '../../../../core/network/connectivity_service.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../clients/domain/client_model.dart';
@@ -18,7 +21,28 @@ import '../../../intake/domain/intake_models.dart';
 import '../../../intake/presentation/providers/guided_assessment_provider.dart';
 import '../../data/assistant_chat_remote_source.dart';
 import '../../data/rag_chat_history_repository.dart';
+import '../../domain/assistant_ask.dart';
 import '../../domain/assistant_chat_models.dart';
+import '../../../devices/domain/device_model.dart';
+import '../../../devices/presentation/providers/wifi_devices_provider.dart';
+import '../../../devices/presentation/widgets/continue_last_protocol.dart'
+    show SessionLoadRequest, sessionLoadRequestProvider;
+import '../../../history/data/history_repository.dart';
+import '../../../history/domain/session_history_model.dart';
+import '../../../history/presentation/screens/session_detail_screen.dart'
+    show historyUnitName;
+import '../../../home/presentation/widgets/hub_modules.dart'
+    show
+        AssistantPadOptions,
+        findPadAnswer,
+        freeUnitsNow,
+        hasFreeUnit,
+        hubPadCatalogProvider,
+        hubPadGoalProvider;
+import '../../../session_coach/domain/session_coach_models.dart'
+    show kSupportActivation, kSupportRecovery;
+import '../widgets/assistant_answers.dart';
+import '../widgets/assistant_plan.dart';
 import '../../../pad_placement/data/recovery_chat_remote_source.dart';
 import '../../../pad_placement/data/recovery_engine_remote_source.dart';
 import '../../../pad_placement/domain/recovery_chat_models.dart';
@@ -60,11 +84,23 @@ class _Msg {
   /// bubble — the pad set the practitioner just landed on.
   final PadSetPayload? placement;
 
-  const _Msg(this.isMe, this.text, {this.rich}) : placement = null;
+  /// When set, this entry is an answer card with buttons.
+  final Widget? answer;
+
+  const _Msg(this.isMe, this.text, {this.rich})
+      : placement = null,
+        answer = null;
 
   const _Msg.card(this.placement)
       : isMe = false,
         text = '',
+        answer = null,
+        rich = null;
+
+  const _Msg.answer(this.answer)
+      : isMe = false,
+        text = '',
+        placement = null,
         rich = null;
 }
 
@@ -115,6 +151,7 @@ class _ChipAction {
 
 class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   final _input = TextEditingController();
+  final _inputFocus = FocusNode();
   final _scroll = ScrollController();
 
   // Every bubble goes through this list; adding one also saves it to the
@@ -295,6 +332,10 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   /// Cleared with [_threadId] on "Start over".
   Map<String, dynamic> _assistantSlots = const {};
 
+  /// The server's last reply asked something (a safety question, a side…), so
+  /// the next message is its answer and must reach it.
+  bool _serverAsked = false;
+
   bool get _isUniversity =>
       (ref.read(authStateProvider).user?.organizationType ?? '')
           .toUpperCase() ==
@@ -309,6 +350,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   @override
   void dispose() {
     _input.dispose();
+    _inputFocus.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -866,6 +908,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     // sport's chain — server-side.
     _threadId = null;
     _assistantSlots = const {};
+    _serverAsked = false;
     _resetRecovery();
     // The transcript is cleared, so the disclaimer goes with it and has to be
     // said again — a placement reached without it on screen is the one state
@@ -1621,8 +1664,17 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
 
   void _send() {
     final text = _input.text.trim();
-    if (text.isEmpty) return;
+    if (text.isEmpty) {
+      _inputFocus.requestFocus();
+      return;
+    }
     _input.clear();
+    _ask(text);
+  }
+
+  /// A typed or suggested question. The few the app can answer from what it
+  /// already has come back as cards with buttons; the rest go to the server.
+  void _ask(String text) {
     // The manual movement-test entry is gone. The engine selects on the test a
     // point is AUTHORED against, so a typed movement that is not on the region's
     // menu matches nothing — a no-match dressed up as a question the user was
@@ -1635,7 +1687,360 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     // answer them regardless of which mode button was last tapped. The
     // chip-driven flows (mode buttons, catalogue pickers, pad map, guided
     // recovery) are untouched and still use `_perfChat` / `_recoveryChat`.
-    _assistantChat(text);
+    final parts = _serverAsked
+        ? const <({String text, RegExp area})>[]
+        : planParts(text);
+    if (parts.isNotEmpty) {
+      _answerPlan(text, parts);
+      return;
+    }
+    _askOne(text);
+  }
+
+  /// [text] as one question.
+  void _askOne(String text) {
+    final ask = _serverAsked
+        ? null
+        : readAsk(text, ref.read(clientListProvider).valueOrNull ?? const []);
+    switch (ask?.kind) {
+      case AskKind.tour:
+        _answerTour();
+      case AskKind.lastSession:
+        _answerLastSession(ask!.client ?? _pickedClient);
+      case AskKind.whoNeeds:
+        _answerWhoNeeds();
+      case AskKind.oneNeeds:
+        _answerOneNeeds(ask!.client!);
+      case AskKind.pads:
+        _answerPads(text);
+      case null:
+        _assistantChat(text);
+    }
+  }
+
+  // ── Answers with buttons (v7.3 KZ-assist) ──────────────────────────────────
+
+  /// The person picked on the Session page.
+  Client? get _pickedClient =>
+      ref.read(sessionClientModeProvider) == ClientMode.client
+          ? ref.read(selectedClientProvider)
+          : null;
+
+  static String _firstName(Client c) =>
+      c.displayName.trim().split(RegExp(r'\s+')).first;
+
+  void _showAnswer(Widget card) {
+    if (!mounted) return;
+    setState(() => _messages.add(_Msg.answer(card)));
+    _scrollToEnd();
+  }
+
+  /// [provider]'s value, kept alive while it loads.
+  Future<T> _fetch<T>(
+      ProviderListenable<AsyncValue<T>> provider, Future<T> Function() read) {
+    final sub = ref.listenManual(provider, (_, __) {});
+    return read().whenComplete(sub.close);
+  }
+
+  /// Offline the history reads as empty, which would be a wrong answer.
+  Future<bool> _needsInternet() async {
+    if (ref.read(isOnlineProvider)) return false;
+    await _ai('You’re offline, so I can’t look at your sessions right now.');
+    return true;
+  }
+
+  Future<void> _answerTour() async {
+    await _ai('Here is the tour. Skip it any time, and replay it from More.');
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    if (mounted) startAppTourFrom(context);
+  }
+
+  /// Opens Session with [c] picked.
+  void _startFor(Client c, {SessionLoadRequest? load}) {
+    final messenger = ScaffoldMessenger.of(context);
+    final noUnit = load != null && !hasFreeUnit(ref);
+    ref.read(sessionClientModeProvider.notifier).state = ClientMode.client;
+    ref.read(selectedClientProvider.notifier).state = c;
+    ref.read(sessionLoadRequestProvider.notifier).state = noUnit ? null : load;
+    context.go(RoutePaths.devices);
+    if (load != null && !noUnit) return;
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(
+          content: Text(noUnit
+              ? 'Connect a unit first, then tap Load'
+              : '${c.displayName} selected for this session')));
+  }
+
+  Future<void> _answerLastSession(Client? client) async {
+    if (await _needsInternet() || !mounted) return;
+    if (client == null) {
+      final all = ref.read(clientListProvider).valueOrNull ?? const <Client>[];
+      final recent = AssistantDock.recent(
+          ref.read(allSessionsProvider).valueOrNull ?? const [], all);
+      final list =
+          {...recent, ...all.where((c) => !recent.contains(c))}.take(6);
+      if (list.isEmpty) {
+        return _ai('There are no clients on this roster yet.');
+      }
+      return _ai('Which client?', then: [
+        for (final c in list)
+          _ChipAction(Icons.person_outline_rounded, c.displayName, () {
+            _me(c.displayName);
+            _answerLastSession(c);
+          }),
+      ]);
+    }
+    setState(() {
+      _typing = true;
+      _chipsVisible = false;
+    });
+    _scrollToEnd();
+    final List<SessionHistoryItem> sessions;
+    try {
+      final p = clientHistoryProvider(client.id);
+      sessions = await _fetch(p, () => ref.read(p.future));
+    } catch (e) {
+      return _failStep('Couldn’t load ${_firstName(client)}’s sessions',
+          () => _answerLastSession(client), e);
+    }
+    if (!mounted) return;
+    final first = _firstName(client);
+    final last = sessions.where((s) => s.createdAt != null).firstOrNull;
+    if (last == null || last.protocols.isEmpty) {
+      await _ai(last == null
+          ? '$first has not had a session yet.'
+          : '$first’s last session was ${_dayAt(last)}.');
+      return _showAnswer(AnswerCard(
+        child: AnswerButton(
+            label: 'Set up a session for $first',
+            onTap: () => _startFor(client)),
+      ));
+    }
+    var names = const <String, String>{};
+    try {
+      final devices = await _fetch<List<DeviceInfo>>(wifiDevicesByOrgProvider,
+          () => ref.read(wifiDevicesByOrgProvider.future));
+      names = {
+        for (final d in devices)
+          if (d.name.trim().isNotEmpty)
+            d.macAddress.trim().toUpperCase(): d.name.trim(),
+      };
+    } catch (_) {
+      // the units read generically
+    }
+    await _ai('$first’s last session was ${_dayAt(last)}. Load it to set '
+        'every unit up the same way.');
+    final weekAgo = DateTime.now().subtract(const Duration(days: 7));
+    final inWeek =
+        sessions.where((s) => s.createdAt?.isAfter(weekAgo) ?? false).length;
+    _showAnswer(LastSessionAnswer(
+      client: client,
+      session: last,
+      unitName: (p) => historyUnitName(p, names),
+      onLoad: () => _startFor(client, load: SessionLoadRequest(client.id)),
+      onWeek: inWeek < 2
+          ? null
+          : () => _startFor(client,
+              load: SessionLoadRequest(client.id, week: true)),
+    ));
+  }
+
+  /// "today at 2:35 pm", "Tue 8 Dec at 2:35 pm".
+  static String _dayAt(SessionHistoryItem s) {
+    final d = dayLabel(s.createdAt!);
+    final day = d == 'Today' || d == 'Yesterday' ? d.toLowerCase() : d;
+    return '$day at ${clockLabel(s.createdAt!)}';
+  }
+
+  Future<(List<Client>, List<SessionHistoryItem>)?> _rosterAndSessions(
+      VoidCallback retry) async {
+    setState(() {
+      _typing = true;
+      _chipsVisible = false;
+    });
+    _scrollToEnd();
+    try {
+      final clients = await ref.read(clientListProvider.future);
+      final sessions = await _fetch(
+          allSessionsProvider, () => ref.read(allSessionsProvider.future));
+      return mounted ? (clients, sessions) : null;
+    } catch (e) {
+      _failStep('Couldn’t load your sessions', retry, e);
+      return null;
+    }
+  }
+
+  static SessionHistoryItem? _lastOf(
+      Client c, List<SessionHistoryItem> sessions) {
+    SessionHistoryItem? last;
+    for (final s in sessions) {
+      if (s.clientId != c.id || s.createdAt == null) continue;
+      if (last == null || s.createdAt!.isAfter(last.createdAt!)) last = s;
+    }
+    return last;
+  }
+
+  Future<void> _answerWhoNeeds() async {
+    if (await _needsInternet() || !mounted) return;
+    final got = await _rosterAndSessions(_answerWhoNeeds);
+    if (got == null) return;
+    final (clients, sessions) = got;
+    final had = clientsSeenToday(sessions);
+    final todo = [
+      for (final c in clients)
+        if (!had.contains(c.id)) c
+    ];
+    if (clients.isEmpty) {
+      return _ai('There are no clients on this roster yet.');
+    }
+    if (todo.isEmpty) {
+      return _ai('Everyone on this roster has had a session today.');
+    }
+    await _ai('${todo.length} of ${clients.length} still '
+        '${todo.length == 1 ? 'needs' : 'need'} a session today. Tap play to '
+        'set one up.');
+    _showAnswer(NeedsSessionAnswer(
+      people: [for (final c in todo.take(6)) (c, _lastOf(c, sessions))],
+      total: todo.length,
+      onStart: _startFor,
+      onAll: () => context.go(RoutePaths.users),
+    ));
+  }
+
+  Future<void> _answerOneNeeds(Client c) async {
+    if (await _needsInternet() || !mounted) return;
+    final got = await _rosterAndSessions(() => _answerOneNeeds(c));
+    if (got == null) return;
+    final sessions = got.$2;
+    final first = _firstName(c);
+    final last = _lastOf(c, sessions);
+    if (clientsSeenToday(sessions).contains(c.id) && last != null) {
+      final name = (last.protocols.firstOrNull?.protocol ?? '').trim();
+      return _ai('No. $first had ${name.isEmpty ? 'a session' : name} today '
+          'at ${clockLabel(last.createdAt!)}.');
+    }
+    await _ai('Yes, $first has not had a session today.');
+    _showAnswer(NeedsSessionAnswer(
+      people: [(c, last)],
+      total: 1,
+      onStart: _startFor,
+      onAll: () {},
+    ));
+  }
+
+  /// Several people at once ("Malik hamstring, Jaylen calf"): one free unit
+  /// per line, shown first, set up only when it is tapped. Not a plan after
+  /// all → an ordinary question.
+  Future<void> _answerPlan(
+      String text, List<({String text, RegExp area})> parts) async {
+    setState(() {
+      _typing = true;
+      _chipsVisible = false;
+    });
+    _scrollToEnd();
+    final want = wantsActivation(text.toLowerCase()) == true
+        ? kSupportActivation
+        : kSupportRecovery;
+    try {
+      final clients = await ref.read(clientListProvider.future);
+      var lines = planLines(parts, clients);
+      if (lines.length < parts.length) {
+        var positions = const <String, List<String>>{};
+        try {
+          final sports = await _fetch(
+              orgSportsProvider, () => ref.read(orgSportsProvider.future));
+          final names = {
+            for (final s in sports)
+              for (final pos in s.positions)
+                if (pos.id.isNotEmpty) pos.id: pos.name,
+          };
+          positions = {
+            for (final c in clients)
+              c.id: [
+                for (final id in c.positions ?? const <String>[])
+                  if (names[id] case final name?) name,
+              ],
+          };
+        } catch (_) {
+          // names only
+        }
+        lines = planLines(parts, clients, positions);
+      }
+      if (lines.isEmpty) {
+        if (mounted) _askOne(text);
+        return;
+      }
+      final catalog = await ref.read(hubPadCatalogProvider.future);
+      if (!mounted) return;
+      final plan = <AssistantPlanLine>[];
+      final missing = <String>[];
+      for (final line in lines) {
+        final found =
+            findPadAnswer(catalog, (n) => line.area.hasMatch(n), want);
+        final set = found?.coach.setsFor(found.goal).firstOrNull;
+        final proto = found?.coach.defaultProtocolFor(found.goal);
+        if (found == null || set == null || proto == null) {
+          missing.add(_firstName(line.client));
+          continue;
+        }
+        plan.add(AssistantPlanLine(
+          client: line.client,
+          areaId: found.area.id,
+          areaName: found.area.name,
+          goal: found.goal,
+          set: set,
+          protocol: proto,
+        ));
+      }
+      if (plan.isEmpty) {
+        if (mounted) _askOne(text);
+        return;
+      }
+      final units = freeUnitsNow(ref);
+      await _ai(units.isEmpty
+          ? 'Connect a unit first, then ask me again.'
+          : 'Here is the plan. Nothing changes until you tap Set these up.');
+      _showAnswer(
+          AssistantPlanAnswer(lines: plan, units: units, missing: missing));
+    } catch (e) {
+      _failStep('Couldn’t make that plan', () => _answerPlan(text, parts), e);
+    }
+  }
+
+  /// The Hub's own pad options for the area named; an area it has no options
+  /// for goes to the server like any other question.
+  Future<void> _answerPads(String text) async {
+    final lower = text.toLowerCase();
+    final pattern = padAreaPatternIn(lower);
+    setState(() {
+      _typing = true;
+      _chipsVisible = false;
+    });
+    _scrollToEnd();
+    final goal = switch (wantsActivation(lower)) {
+      true => kSupportActivation,
+      false => kSupportRecovery,
+      null => ref.read(hubPadGoalProvider),
+    };
+    try {
+      final catalog = await ref.read(hubPadCatalogProvider.future);
+      if (!mounted) return;
+      final found = pattern == null
+          ? null
+          : findPadAnswer(catalog, (name) => pattern.hasMatch(name), goal);
+      if (found != null) {
+        final n = found.count;
+        await _ai('${found.area.name}, ${found.goal}: $n '
+            'option${n == 1 ? '' : 's'}. Tap one to see it on the body, '
+            'mirror it to the other side, and use it on a unit.');
+        return _showAnswer(
+            AnswerCard(child: AssistantPadOptions(found)));
+      }
+    } catch (_) {
+      // fall through to the server
+    }
+    if (mounted) _assistantChat(text);
   }
 
   // ── Typed text → the unified assistant route (`POST chat`) ─────────────────
@@ -1681,11 +2086,17 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
     // setSlots(reply.slots)`).
     if (reply.threadId != null) _threadId = reply.threadId;
     _assistantSlots = reply.slots;
+    _serverAsked = reply.isAsking;
 
     setState(() {
       _typing = false;
       final body = reply.reply.trim();
       if (body.isNotEmpty) _messages.add(_Msg(false, body));
+      // The question it is waiting on, when the reply does not already say it
+      // (the safety questions come only here).
+      if (reply.followUp.isNotEmpty && !body.contains(reply.followUp)) {
+        _messages.add(_Msg(false, reply.followUp));
+      }
       // The disclosed sources, as one compact line — the backend already
       // decided what was safe to cite.
       if (reply.sources.isNotEmpty) {
@@ -2480,63 +2891,64 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(18, 16, 18, 8),
+              // `.ky-chathead`
+              padding: const EdgeInsets.fromLTRB(18, 20, 18, 12),
               child: Row(
                 children: [
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          children: [
-                            Icon(Icons.auto_awesome_rounded,
-                                size: 20, color: p.copperInk),
-                            const SizedBox(width: 8),
-                            Flexible(
-                              child: Text(
-                                'Assistant',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w700,
-                                  color: p.ink,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 2),
                         Text(
-                          'Ask, tap a suggestion, or speak anytime',
+                          'Assistant',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 24,
+                            height: 1.15,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -.48,
+                            color: p.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          'Ask or tap a suggestion',
                           style: TextStyle(fontSize: 12, color: p.ink3),
                         ),
                       ],
                     ),
                   ),
+                  _IconBtn(
+                    palette: p,
+                    icon: Icons.help_outline_rounded,
+                    label: 'Show me around',
+                    onTap: () => startPageTour(context, 'assistant'),
+                  ),
+                  const SizedBox(width: 10),
                   Builder(builder: (context) {
                     // Past conversations: the selected client's, or — in
                     // Guest mode — the guest chats this practitioner started.
                     ref.watch(sessionClientModeProvider);
                     ref.watch(selectedClientProvider);
                     final c = _historyClient;
-                    return Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      // labelled, so it reads as History at a glance
-                      child: _HistoryBtn(
-                        palette: p,
-                        // History: Protocols / Usage / Outcomes / Chat
-                        onTap: () => AssistantHistoryScreen.open(
-                          context,
-                          clientId: c?.id,
-                          name: c?.displayName ?? 'Guest',
-                        ),
+                    return _IconBtn(
+                      palette: p,
+                      icon: Icons.history_rounded,
+                      label: 'History',
+                      // History: Protocols / Usage / Outcomes / Chat
+                      onTap: () => AssistantHistoryScreen.open(
+                        context,
+                        clientId: c?.id,
+                        name: c?.displayName ?? 'Guest',
                       ),
                     );
                   }),
+                  const SizedBox(width: 10),
                   _IconBtn(
                     palette: p,
-                    icon: Icons.refresh_rounded,
+                    icon: Icons.replay_rounded,
+                    label: 'Start over',
                     onTap: _startOver,
                   ),
                 ],
@@ -2545,7 +2957,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
             Expanded(
               child: ListView(
                 controller: _scroll,
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                padding: const EdgeInsets.fromLTRB(18, 8, 18, 8),
                 // KEYS MATTER HERE. Messages are only ever appended, so an index
                 // key is stable for every existing entry. Without keys, Flutter
                 // matches these children positionally: when the typing bubble is
@@ -2558,10 +2970,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                   if (_messages.isEmpty && !_typing)
                     AssistantWelcomePanel(
                       key: const ValueKey('welcome'),
-                      university: _isUniversity,
-                      onPrepUser: _onPerformance,
-                      onRecovery: _onRecovery,
-                      onFindPads: _onFindPads,
+                      onAsk: _ask,
                     ),
                   for (var i = 0; i < _messages.length; i++)
                     if (_messages[i].placement != null)
@@ -2576,6 +2985,11 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                           client: _perfClient,
                           clientName: _perfWho,
                         ),
+                      )
+                    else if (_messages[i].answer != null)
+                      KeyedSubtree(
+                        key: ValueKey('msg-$i'),
+                        child: _messages[i].answer!,
                       )
                     else
                       _Bubble(
@@ -2600,7 +3014,15 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                 ],
               ),
             ),
+            if (_messages.isEmpty && !_typing)
+              AssistantDock(
+                university: _isUniversity,
+                onPrepUser: _onPerformance,
+                onRecovery: _onRecovery,
+                onFindPads: _onFindPads,
+              ),
             Container(
+              key: tourKey('assistant.ask'),
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
               decoration: BoxDecoration(
                 color: p.bg,
@@ -2618,11 +3040,12 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                       Expanded(
                         child: TextField(
                           controller: _input,
+                          focusNode: _inputFocus,
                           textInputAction: TextInputAction.send,
                           onSubmitted: (_) => _send(),
                           style: TextStyle(color: p.ink, fontSize: 14),
                           decoration: InputDecoration(
-                            hintText: 'Ask or say what you need…',
+                            hintText: 'Ask what you need, e.g. pads for hamstring',
                             hintStyle: TextStyle(color: p.ink3),
                             filled: true,
                             fillColor: p.card,
@@ -2830,78 +3253,39 @@ class _Chip extends StatelessWidget {
   }
 }
 
-/// `.iconbtn` — restart.
+/// `.iconbtn` — guide, history, restart.
 class _IconBtn extends StatelessWidget {
   final RefPalette palette;
   final IconData icon;
+  final String label;
   final VoidCallback onTap;
   const _IconBtn({
     required this.palette,
     required this.icon,
+    required this.label,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final p = palette;
-    return Material(
-      color: p.card,
-      borderRadius: BorderRadius.circular(13),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(13),
-        onTap: onTap,
-        child: Container(
-          width: 40,
-          height: 40,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(13),
-            border: Border.all(color: p.line),
-          ),
-          child: Icon(icon, size: 19, color: p.ink2),
-        ),
-      ),
-    );
-  }
-}
-
-/// History: a small copper-tinted pill with a clock and the word.
-class _HistoryBtn extends StatelessWidget {
-  final RefPalette palette;
-  final VoidCallback onTap;
-  const _HistoryBtn({required this.palette, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final p = palette;
     return Semantics(
       button: true,
-      label: 'History',
-      excludeSemantics: true,
+      label: label,
       child: Material(
-        color: p.tanSoft,
-        borderRadius: BorderRadius.circular(999),
+        color: p.card,
+        borderRadius: BorderRadius.circular(12),
         child: InkWell(
-          borderRadius: BorderRadius.circular(999),
+          borderRadius: BorderRadius.circular(12),
           onTap: onTap,
           child: Container(
-            height: 30,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
+            width: 44,
+            height: 44,
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: p.cardline),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: p.line),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.history_rounded, size: 15, color: p.copperInk),
-                const SizedBox(width: 4),
-                Text('History',
-                    style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                        color: p.copperInk)),
-              ],
-            ),
+            child: Icon(icon, size: 20, color: p.ink2),
           ),
         ),
       ),

@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import '../../../../core/utils/extensions.dart' show clockMss;
 import 'package:flutter/material.dart';
 
 // ===========================================================================
@@ -77,7 +78,10 @@ class PlanEyebrow extends StatelessWidget {
         fontSize: 10.5,
         fontWeight: FontWeight.w800,
         letterSpacing: 1.47,
-        color: PlanTones.sub(context),
+        // v7 `.ry-ses-eye` dark: #9FAAB4
+        color: PlanTones.dark(context)
+            ? const Color(0xFF9FAAB4)
+            : PlanTones.sub(context),
       ),
     );
   }
@@ -310,7 +314,8 @@ class PlanUseSwitch extends StatelessWidget {
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  'USE',
+                  // v7 `.v5s-vsw` caption
+                  on ? 'ON' : 'OFF',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w800,
@@ -977,6 +982,15 @@ class PlanSummaryStrip extends StatelessWidget {
   /// Opens the per-unit breakdown (`V6.summarySheet`); ignored with no units.
   final VoidCallback? onTap;
 
+  /// v7.3 (LG/LO): the compact bottom-bar pill beside music + play. Line 2
+  /// shows only [notes] ("starts in 30s · 1 unit off"); no protocol chain,
+  /// no Guest line.
+  final bool v7;
+  final List<String> notes;
+
+  /// v7 idle line when no unit will run.
+  final String? idleText;
+
   const PlanSummaryStrip({
     super.key,
     required this.who,
@@ -985,6 +999,9 @@ class PlanSummaryStrip extends StatelessWidget {
     required this.protocols,
     required this.guest,
     this.onTap,
+    this.v7 = false,
+    this.notes = const [],
+    this.idleText,
   });
 
   @override
@@ -1003,7 +1020,8 @@ class PlanSummaryStrip extends StatelessWidget {
     final ink = dark ? const Color(0xFFF4EFEA) : const Color(0xFF1A1A1A);
     final ink2 = dark ? const Color(0xFFC0B7AE) : const Color(0xFF5E5852);
     final ink3 = dark ? const Color(0xFF9A9188) : const Color(0xFF9A918A);
-    final mins = (longest.inSeconds / 60).round();
+    final secs = longest.inSeconds;
+    if (v7) return _v7(context, dark, ink, secs);
     return Container(
       padding: const EdgeInsets.fromLTRB(15, 12, 15, 12),
       decoration: BoxDecoration(
@@ -1069,7 +1087,7 @@ class PlanSummaryStrip extends StatelessWidget {
                           const SizedBox(width: 8),
                           Text(
                             '$units unit${units == 1 ? '' : 's'}'
-                            '${mins > 0 ? ' · $mins min' : ''}',
+                            '${secs > 0 ? ' · ${clockMss(secs)}' : ''}',
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
@@ -1122,6 +1140,107 @@ class PlanSummaryStrip extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Icon(Icons.chevron_right_rounded, size: 20, color: ink3),
+              ],
+            ),
+    );
+  }
+}
+
+extension on PlanSummaryStrip {
+  Widget _v7(BuildContext context, bool dark, Color ink, int secs) {
+    final ink3 = dark ? const Color(0xFFAFA8A1) : const Color(0xFF948B82);
+    return Container(
+      constraints: const BoxConstraints(minHeight: 43),
+      padding: EdgeInsets.fromLTRB(15, 12, units == 0 ? 15 : 12, 12),
+      decoration: BoxDecoration(
+        color: dark ? const Color(0xFF1B242B) : Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: dark
+                ? const Color.fromRGBO(0, 0, 0, .7)
+                : const Color.fromRGBO(58, 46, 36, .45),
+            blurRadius: 30,
+            spreadRadius: -14,
+            offset: const Offset(0, 12),
+          ),
+          BoxShadow(
+            color: dark
+                ? const Color.fromRGBO(222, 179, 147, .18)
+                : const Color.fromRGBO(26, 26, 26, .08),
+            spreadRadius: 1,
+          ),
+        ],
+      ),
+      child: units == 0
+          ? Row(
+              children: [
+                Icon(Icons.power_settings_new_rounded, size: 17, color: ink3),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    idleText ?? 'Connect a unit to start a session.',
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        height: 1.3,
+                        color: ink3),
+                  ),
+                ),
+              ],
+            )
+          : Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              who,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w800,
+                                  height: 1.25,
+                                  color: ink),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '$units unit${units == 1 ? '' : 's'}'
+                            '${secs > 0 ? ' · ${clockMss(secs)}' : ''}',
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: ink3,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures()
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (notes.isNotEmpty)
+                        Text(
+                          notes.join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 11.5, height: 1.4, color: ink3),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Icon(Icons.chevron_right_rounded, size: 18, color: ink3),
               ],
             ),
     );
@@ -1628,7 +1747,7 @@ class PlanModeSeg extends StatelessWidget {
 /// v6 `70-intensity` — a pad intensity nudge of −limit..+limit % around the
 /// protocol's own setting. The track fills outward from the centre in the
 /// pad's tint, the caption reads "−10% · protocol · +10%", and tapping the
-/// value puts it back to 0.
+/// value puts it back to 0. − and + move it 1 point.
 class PlanAdjustSlider extends StatelessWidget {
   final String label;
   final double value;
@@ -1666,19 +1785,25 @@ class PlanAdjustSlider extends StatelessWidget {
         Row(
           children: [
             Expanded(child: PlanAdvLabel(label)),
-            Semantics(
-              button: !zero,
-              label: zero ? null : 'Back to the protocol setting',
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: zero ? null : () => onChanged(0),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minWidth: 46),
+            _ValueStepper(
+              what: label,
+              onLess: v > -limit
+                  ? () => onChanged((v.round() - 1).clamp(-limit, limit).toDouble())
+                  : null,
+              onMore: v < limit
+                  ? () => onChanged((v.round() + 1).clamp(-limit, limit).toDouble())
+                  : null,
+              child: Semantics(
+                button: !zero,
+                label: zero ? null : 'Back to the protocol setting',
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: zero ? null : () => onChanged(0),
                   child: Text(
                     _fmt(v),
-                    textAlign: TextAlign.right,
+                    textAlign: TextAlign.center,
                     style: TextStyle(
-                      fontSize: 12,
+                      fontSize: 13,
                       fontWeight: FontWeight.w800,
                       color: zero ? ink3 : tint,
                       fontFeatures: const [FontFeature.tabularFigures()],
@@ -1747,6 +1872,53 @@ class PlanAdjustSlider extends StatelessWidget {
   }
 }
 
+/// v7 `D6-pwm` — the next tenth of [min]..[max] from [value]. Off a tenth it
+/// goes to the nearest one that way first, so it never jams on rounding.
+double planTenthStep(double value, double min, double max, int sign) {
+  final span = max - min;
+  if (span <= 0) return value;
+  double at(int n) => (min + n / 10 * span).roundToDouble();
+  final tenths = (value - min) / span * 10;
+  final near = tenths.round().clamp(0, 10);
+  final n = at(near) == value.roundToDouble()
+      ? near + sign
+      : (sign > 0 ? (tenths - 1e-9).ceil() : (tenths + 1e-9).floor());
+  return at(n.clamp(0, 10));
+}
+
+/// − value + beside a slider's label (`.v7pwm-step`).
+class _ValueStepper extends StatelessWidget {
+  final String what;
+  final VoidCallback? onLess;
+  final VoidCallback? onMore;
+  final Widget child;
+  const _ValueStepper({
+    required this.what,
+    required this.onLess,
+    required this.onMore,
+    required this.child,
+  });
+
+  Widget _button(String sign, String word, VoidCallback? onStep) => Opacity(
+        opacity: onStep == null ? .35 : 1,
+        child: _StepButton(
+          label: sign,
+          semantic: '$word ${what.toLowerCase()}',
+          onStep: onStep,
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _button('−', 'Less', onLess),
+          SizedBox(width: 52, child: child),
+          _button('+', 'More', onMore),
+        ],
+      );
+}
+
 /// A plain level slider (`.ry-ses-sl`) — label and value over a copper track.
 class PlanLevelSlider extends StatelessWidget {
   final String label;
@@ -1754,7 +1926,11 @@ class PlanLevelSlider extends StatelessWidget {
   final double min;
   final double max;
   final int divisions;
-  final String unit;
+
+  /// The whole scale, which the percent and the 10% steps are taken from. The
+  /// slider itself can stop one short of it ([min], [max]).
+  final double rangeMin;
+  final double rangeMax;
   final ValueChanged<double> onChanged;
   const PlanLevelSlider({
     super.key,
@@ -1764,27 +1940,39 @@ class PlanLevelSlider extends StatelessWidget {
     required this.max,
     required this.divisions,
     required this.onChanged,
-    this.unit = '',
+    required this.rangeMin,
+    required this.rangeMax,
   });
 
   @override
   Widget build(BuildContext context) {
     final v = value.clamp(min, max).toDouble();
+    double step(int sign) => planTenthStep(v, rangeMin, rangeMax, sign)
+        .clamp(min, max)
+        .toDouble();
+    final less = step(-1);
+    final more = step(1);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
           children: [
             Expanded(child: PlanAdvLabel(label)),
-            Text(
-              '${v.toStringAsFixed(0)}$unit',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-                color: PlanTones.dark(context)
-                    ? const Color(0xFFCDB9A5)
-                    : PlanTones.sub(context),
-                fontFeatures: const [FontFeature.tabularFigures()],
+            _ValueStepper(
+              what: label,
+              onLess: less == v ? null : () => onChanged(less),
+              onMore: more == v ? null : () => onChanged(more),
+              child: Text(
+                '${((v - rangeMin) / (rangeMax - rangeMin) * 100).round()}%',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: PlanTones.dark(context)
+                      ? const Color(0xFFCDB9A5)
+                      : PlanTones.sub(context),
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
               ),
             ),
           ],

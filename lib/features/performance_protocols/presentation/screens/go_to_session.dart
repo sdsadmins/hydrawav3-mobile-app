@@ -5,6 +5,8 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../clients/domain/client_model.dart';
 import '../../../clients/presentation/providers/client_providers.dart';
+import '../../../home/presentation/widgets/hub_modules.dart'
+    show putProtocolOnUnit;
 import '../../../protocols/domain/protocol_model.dart';
 import '../../../protocols/presentation/providers/protocol_provider.dart';
 import '../../domain/performance_models.dart';
@@ -48,22 +50,19 @@ Future<void> goToSessionFromPlacement(
 
   final protocol =
       preloadProtocol ? await _resolvePerformanceProtocol(ref) : null;
-  if (protocol != null) {
-    ref.read(pendingSessionProtocolProvider.notifier).state = protocol.id;
-  }
-
   if (!context.mounted) return;
+  if (protocol != null) {
+    // F-12: ask which unit, and change that one only.
+    final name = client?.displayName ?? clientName;
+    return putProtocolOnUnit(context, ref, protocol,
+        forWho: _isGuest(name) ? null : name!.trim());
+  }
   context.goNamed(RouteNames.devices);
 
   ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(
-      content: Text(
-        protocol == null
-            // Don't claim a load that didn't happen.
-            ? 'Placement saved, pick your device and protocol'
-            : '${protocol.templateName} loaded, pick your device & start',
-      ),
-    ),
+    // Don't claim a load that didn't happen.
+    const SnackBar(
+        content: Text('Placement saved, pick your unit and protocol')),
   );
 }
 

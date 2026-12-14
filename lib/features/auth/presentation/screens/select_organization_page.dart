@@ -71,8 +71,14 @@ class _SelectOrganizationPageState
   void initState() {
     super.initState();
 
+    // Refresh only a list cached from an earlier visit (e.g. kept alive by the
+    // More screen's switcher). A fresh provider is already fetching for this
+    // page's build — refreshing it too sent /admin/organizations twice.
     Future.microtask(() {
-      ref.refresh(organizationProvider);
+      if (!mounted) return;
+      if (ref.read(organizationProvider).hasValue) {
+        ref.invalidate(organizationProvider);
+      }
     });
   }
 

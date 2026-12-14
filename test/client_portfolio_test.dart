@@ -116,7 +116,7 @@ void main() {
     expect(card.left, greaterThan(0));
   });
 
-  testWidgets('an unassessed client reads em-dash, not a fabricated 0%',
+  testWidgets('a client who never answered reads em-dash, not a fabricated 0%',
       (tester) async {
     await pump(tester, history: [
       SessionHistoryItem(id: 's1', clientId: 'c1', createdAt: DateTime.now()),
@@ -124,31 +124,41 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.text('1'), findsWidgets); // one session
-    expect(find.text('—'), findsOneWidget); // improvement unknown
+    // the check-in tile and the session's row
+    expect(find.text('—'), findsNWidgets(2));
     expect(find.text('0%'), findsNothing);
   });
 
-  testWidgets('computes the improvement rate from before/after scores',
+  testWidgets('check-in rate comes from the answers, not discomfort scores',
       (tester) async {
+    HistoryProtocol answered(String a) => HistoryProtocol(
+          protocol: 'Short Session',
+          questionAnswers: [HistoryQuestionAnswer(question: 'Q', answer: a)],
+        );
     await pump(tester, history: [
       SessionHistoryItem(
         id: 's1',
         clientId: 'c1',
         createdAt: DateTime.now(),
-        protocols: const [HistoryProtocol(protocol: 'Short Session')],
+        protocols: [answered('Yes')],
+        // a score left at 0 must not read as "improved"
         discomfortAreas: const [
           HistoryDiscomfort(
-              bodyPart: 'Hamstring', discomfortBefore: 6, discomfortAfter: 3),
-          HistoryDiscomfort(
-              bodyPart: 'Calf', discomfortBefore: 4, discomfortAfter: 4),
+              bodyPart: 'Calf', discomfortBefore: 4, discomfortAfter: 0),
         ],
+      ),
+      SessionHistoryItem(
+        id: 's2',
+        clientId: 'c1',
+        createdAt: DateTime.now(),
+        protocols: [answered('No')],
       ),
     ]);
 
     expect(tester.takeException(), isNull);
-    expect(find.text('50%'), findsOneWidget); // 1 of 2 areas improved
-    expect(find.text('Short Session'), findsOneWidget);
-    expect(find.text('improved ✓'), findsOneWidget);
+    expect(find.text('50%'), findsOneWidget);
+    expect(find.text('Check-in · yes'), findsOneWidget);
+    expect(find.text('Check-in · no'), findsOneWidget);
   });
 
   testWidgets('says so when there is no history yet', (tester) async {

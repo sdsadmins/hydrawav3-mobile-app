@@ -1,4 +1,9 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -12,6 +17,8 @@ import 'package:hydrawav3/features/auth/presentation/screens/select_organization
     show organizationProvider;
 import 'package:hydrawav3/features/ble/domain/ble_device_model.dart';
 import 'package:hydrawav3/features/ble/presentation/providers/ble_connection_provider.dart';
+import 'package:hydrawav3/features/clients/presentation/providers/client_providers.dart';
+import 'package:hydrawav3/features/practitioners/data/practitioner_repository.dart';
 import 'package:hydrawav3/features/devices/presentation/providers/wifi_devices_provider.dart';
 import 'package:hydrawav3/features/notifications/presentation/providers/notification_provider.dart';
 import 'package:hydrawav3/features/payments/domain/plan_model.dart';
@@ -67,10 +74,10 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   Future<void> pumpMore(WidgetTester tester,
-      {List<Override> extra = const [], double width = 390}) async {
+      {List<Override> extra = const [], double width = 390, double height = 3600}) async {
     final prefs = await SharedPreferences.getInstance();
     // Tall surface so the whole screen lays out and every row is findable.
-    tester.view.physicalSize = Size(width * 3, 3600 * 3);
+    tester.view.physicalSize = Size(width * 3, height * 3);
     tester.view.devicePixelRatio = 3.0;
     addTearDown(tester.view.reset);
 
@@ -93,7 +100,14 @@ void main() {
           authRemoteSourceProvider.overrideWithValue(_FakeAuthSource()),
           ...extra,
         ],
-        child: const MaterialApp(home: SettingsScreen()),
+        child: RepaintBoundary(
+          key: _shotKey,
+          child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: ThemeData(brightness: Brightness.dark),
+            home: const SettingsScreen(),
+          ),
+        ),
       ),
     );
     await tester.pump();
@@ -106,11 +120,11 @@ void main() {
 
     for (final heading in [
       'More',
-      'YOUR ORGANIZATIONS',
+      'YOUR ORGANIZATION',
       'APPEARANCE',
       'PLAN',
       'LIBRARY & INTELLIGENCE',
-      'DEVICES',
+      'UNITS',
       'SESSION DEFAULTS',
       'SETTINGS & SUPPORT',
       'COMING ONLINE',
@@ -119,14 +133,25 @@ void main() {
     }
   });
 
-  testWidgets('Library & intelligence has exactly the spec\'s four rows',
+  testWidgets('v7: Library has two rows, and what the tabs show is gone',
       (tester) async {
     await pumpMore(tester);
 
     expect(find.text('Protocol Library'), findsOneWidget);
-    expect(find.text('AI Hub'), findsOneWidget);
-    expect(find.text('History'), findsOneWidget);
     expect(find.text('Quick Presets'), findsOneWidget);
+    for (final gone in [
+      'AI Hub',
+      'History',
+      'LABS & INSIGHTS',
+      'AI Mobility Report',
+      'This Week',
+      'Last Session',
+      'Labs · Measure Breath',
+      'Labs · Readiness Score',
+      'Rental Economics',
+    ]) {
+      expect(find.text(gone), findsNothing, reason: gone);
+    }
 
     // These had crept in as separate rows and belong elsewhere.
     expect(find.text('AI Reports'), findsNothing);
@@ -169,6 +194,10 @@ void main() {
     await pumpMore(tester);
 
     expect(find.text('Miami Dolphins'), findsOneWidget);
+    await tester.tap(find.text('Switch'));
+    await tester.pumpAndSettle();
+    expect(find.text('Switch organization'), findsOneWidget);
+    expect(find.text('Miami Dolphins'), findsNWidgets(2));
     expect(find.text('Add organization'), findsOneWidget);
   });
 
@@ -176,7 +205,7 @@ void main() {
       (tester) async {
     await pumpMore(tester);
 
-    expect(find.text('Device Center'), findsOneWidget);
+    expect(find.text('Unit Center'), findsOneWidget);
     expect(find.text('Device registration'), findsNothing);
   });
 
@@ -185,29 +214,22 @@ void main() {
 
     expect(find.text('Default protocol'), findsOneWidget);
     expect(find.text('Default session music'), findsOneWidget);
-    expect(find.text('Labs · Readiness Score'), findsOneWidget);
     expect(find.text('Session music'), findsNothing);
   });
 
-  testWidgets('v6 adds Resources & business and Labs & insights',
+  testWidgets('Resources & business, and Start here until opened',
       (tester) async {
     await pumpMore(tester);
     expect(find.text('RESOURCES & BUSINESS'), findsOneWidget);
-    expect(find.text('LABS & INSIGHTS'), findsOneWidget);
     for (final row in [
       'Call Customer Support',
       'Business & Educational Resources',
       'START HERE',
       'Buy More Products',
-      'Rent & Earn',
-      'AI Mobility Report',
-      'This Week',
-      'Last Session',
+      'Client Rentals',
     ]) {
       expect(find.text(row), findsOneWidget, reason: row);
     }
-    expect(find.text('Rental Economics'), findsOneWidget);
-    expect(find.text('Labs · Measure Breath'), findsOneWidget);
     // Coming online is the one v6 item.
     expect(find.text('Breath Sync + Endurance Breathing'), findsOneWidget);
     expect(find.text('Mirror Placements'), findsNothing);
@@ -230,7 +252,7 @@ void main() {
     expect(find.text('3 saved one-tap setups'), findsNothing);
   });
 
-  testWidgets('role card, and the active organization shows its credits',
+  testWidgets('role card, Team for the admin, and the credits left',
       (tester) async {
     await pumpMore(tester, extra: [
       authStateProvider.overrideWith((ref) => _FakeAuth()),
@@ -238,9 +260,8 @@ void main() {
     ]);
     expect(find.text('Main admin'), findsOneWidget);
     expect(find.text('Full control across every organization'), findsOneWidget);
-    expect(find.text('Active'), findsOneWidget);
-    expect(find.text('organization credits'), findsOneWidget);
-    expect(find.text('27.5 left'), findsOneWidget);
+    expect(find.text('27.5 credits left'), findsOneWidget);
+    expect(find.text('Team'), findsOneWidget);
     // Signed in, the screen's history/stat reads start retry timers; let
     // them run out before the test ends.
     await tester.pumpWidget(const SizedBox());
@@ -250,59 +271,65 @@ void main() {
   testWidgets('lays out on a tablet', (tester) async {
     await pumpMore(tester, width: 834);
     expect(tester.takeException(), isNull);
-    expect(find.text('LABS & INSIGHTS'), findsOneWidget);
+    expect(find.text('RESOURCES & BUSINESS'), findsOneWidget);
   });
 
-  for (final width in [390.0, 834.0])
-  testWidgets(
-      'Labs & insights rows open their sheets '
-      '(${width > 600 ? 'tablet' : 'phone'})', (tester) async {
-    await pumpMore(tester, width: width);
-
-    Future<void> open(String row) async {
-      await tester.ensureVisible(find.text(row));
-      await tester.pump();
-      await tester.tap(find.text(row));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
+  testWidgets('screenshots', (tester) async {
+    final dir = Platform.environment['SHOTS'];
+    final fonts = Platform.environment['ROBOTO_DIR'];
+    if (dir == null || fonts == null) return;
+    final l = FontLoader('Roboto');
+    for (final f in ['regular', 'medium', 'bold', 'black']) {
+      l.addFont(Future.value(ByteData.view(
+          File('$fonts/roboto-$f.ttf').readAsBytesSync().buffer)));
+    }
+    await l.load();
+    await (FontLoader('MaterialIcons')
+          ..addFont(Future.value(ByteData.view(
+              File('$fonts/materialicons-regular.otf')
+                  .readAsBytesSync()
+                  .buffer))))
+        .load();
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/path_provider'),
+        (_) async => Directory.systemTemp.path);
+    Future<void> shot(String name) async {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 300)));
+      await tester.pump(const Duration(milliseconds: 300));
+      final ro = tester
+          .renderObject<RenderRepaintBoundary>(find.byKey(_shotKey));
+      await tester.runAsync(() async {
+        final img = await ro.toImage(pixelRatio: 1);
+        final d = await img.toByteData(format: ui.ImageByteFormat.png);
+        File('$dir/$name.png').writeAsBytesSync(d!.buffer.asUint8List());
+      });
     }
 
-    Future<void> close() async {
-      await tester.tap(find.bySemanticsLabel('Close').last);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-    }
-
-    await open('Labs · Measure Breath');
-    expect(find.text('Ever measured your readiness from your own breath?'),
-        findsOneWidget);
-    await tester.tap(find.text('How it works'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('Readiness from breath — how it works'), findsOneWidget);
-    expect(find.text('Your breath becomes numbers'), findsOneWidget);
-    await close();
-
-    await open('AI Mobility Report');
-    expect(find.text('Uncover your full mobility picture'), findsOneWidget);
-    expect(find.text('▶  Generate my AI report'), findsOneWidget);
-    await close();
-
-    await open('This Week');
-    expect(find.text('measured, not estimated'), findsOneWidget);
-    expect(find.text('Outcome Pulse'), findsOneWidget);
-    expect(find.text('Active days · 7d'), findsOneWidget);
-    await close();
-
-    if (find.text('Game Day').evaluate().isNotEmpty) {
-      await open('Game Day');
-      expect(find.text('Activate'), findsOneWidget);
-      await close();
-    }
-
-    // No history in the test, so Last Session says so instead of opening.
-    await open('Last Session');
-    expect(find.text('Last session'), findsNothing);
-    expect(tester.takeException(), isNull);
+    await pumpMore(tester, height: 2500, extra: [
+      authStateProvider.overrideWith((ref) => _FakeAuth()),
+      tokenBalanceProvider.overrideWith((ref) => _FakeTokens(27.5)),
+      presetListProvider.overrideWith((ref) => Stream.value(const [])),
+      clientListProvider.overrideWith((ref) async => const []),
+      practitionersByOrgProvider.overrideWith((ref, id) async => const []),
+      organizationProvider.overrideWith((ref) async => [
+            {'id': 1, 'name': 'Gulf Coast Tarpons', 'description': 'Pro Football'},
+            {'id': 2, 'name': 'Northgate Ironworks'},
+          ]),
+      currentPlanProvider.overrideWith((ref) async => const SubscriptionPlan(
+            name: 'Sports plan',
+            amount: 99,
+            currency: 'usd',
+            billingCycle: 'monthly',
+          )),
+    ]);
+    await shot('more');
+    await tester.tap(find.text('Switch'));
+    await tester.pumpAndSettle();
+    await shot('more_switch');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(minutes: 1));
   });
 }
+
+final _shotKey = GlobalKey();

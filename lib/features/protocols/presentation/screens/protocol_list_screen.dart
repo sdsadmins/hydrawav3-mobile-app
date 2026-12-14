@@ -239,7 +239,7 @@ class _StackCard extends ConsumerWidget {
                         trailing: locked
                             ? HwIcon(HwIcons.key, size: 16, color: p.ink3)
                             : HwPill(
-                                '~${(stack.totalDurationSeconds / 60).round()} min',
+                                clockMss(stack.totalDurationSeconds),
                                 tone: HwPillTone.copper,
                                 tabular: true,
                               ),
@@ -335,8 +335,7 @@ class _SubStep extends StatelessWidget {
                     ),
                     children: [
                       TextSpan(
-                        text: ' · ~'
-                            '${(protocol.totalDurationSeconds / 60).round()} min',
+                        text: ' · ${clockMss(protocol.totalDurationSeconds)}',
                         style: TextStyle(
                           fontSize: HwType.cap,
                           fontWeight: FontWeight.w600,
@@ -395,7 +394,7 @@ class _ProtocolCard extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    '~${(protocol.totalDurationSeconds / 60).round()}m',
+                    clockMss(protocol.totalDurationSeconds),
                     style: TextStyle(
                       fontSize: HwType.cap,
                       color: p.ink3,

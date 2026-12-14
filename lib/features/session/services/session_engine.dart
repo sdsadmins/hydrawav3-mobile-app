@@ -464,6 +464,10 @@ class SessionEngine extends StateNotifier<SessionEngineState> {
   /// The client this run is for; null for a Guest session.
   String? get clientId => _clientId;
 
+  /// This run's post-session snapshot was already handed to the review queue
+  /// (it may since have been answered and saved, so no longer be in it).
+  bool get outcomeQueued => _pendingOutcomeEnqueued;
+
   /// Register the admin-defined post-session questions for every protocol used
   /// in this session (protocol name -> questions), set by the launcher before
   /// [start]. Drives the post-session outcomes sheet. Merges so multiple calls

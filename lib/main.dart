@@ -65,6 +65,20 @@ class _AppBootstrap extends ConsumerStatefulWidget {
 }
 
 class _AppBootstrapState extends ConsumerState<_AppBootstrap> {
+  // `ref.listen` is only allowed inside build; outside it (this initState
+  // microtask) Riverpod needs `listenManual`, whose subscriptions we close on
+  // dispose. The old `ref.listen` threw in debug builds and skipped the
+  // org-scoped feed wiring below.
+  final _subs = <ProviderSubscription<Object?>>[];
+
+  @override
+  void dispose() {
+    for (final s in _subs) {
+      s.close();
+    }
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -75,7 +89,7 @@ class _AppBootstrapState extends ConsumerState<_AppBootstrap> {
       // Start the app-wide BLE auto-connect/reconnect manager.
       ref.read(autoConnectManagerProvider);
 
-      ref.listen<BackgroundSessionState>(
+      _subs.add(ref.listenManual<BackgroundSessionState>(
         backgroundSessionRuntimeProvider,
         (previous, next) {
           if (previous == null) return;
@@ -91,7 +105,7 @@ class _AppBootstrapState extends ConsumerState<_AppBootstrap> {
                 .removeSession(prevSnapshot.sessionId);
           }
         },
-      );
+      ));
 
       // Keep the org-wide live-session feed and token balance running while
       // authenticated with an org selected (parity with the web app). The
@@ -110,10 +124,10 @@ class _AppBootstrapState extends ConsumerState<_AppBootstrap> {
         }
       }
 
-      ref.listen<AuthState>(
+      _subs.add(ref.listenManual<AuthState>(
         authStateProvider,
         (previous, next) => syncOrgScopedFeeds(next),
-      );
+      ));
       // Cover the case where auth is already resolved before this listener wires.
       syncOrgScopedFeeds(ref.read(authStateProvider));
     });

@@ -13,6 +13,8 @@ import 'package:hydrawav3/features/home/presentation/widgets/hub_modules.dart';
 import 'package:hydrawav3/features/clients/domain/client_model.dart';
 import 'package:hydrawav3/features/protocols/domain/protocol_model.dart';
 import 'package:hydrawav3/features/protocols/presentation/providers/protocol_provider.dart';
+import 'package:hydrawav3/features/performance_protocols/presentation/providers/performance_catalog_providers.dart';
+import 'package:hydrawav3/features/session_coach/domain/session_coach_models.dart';
 
 /// Guards a real regression that shipped a blank Hub.
 ///
@@ -30,7 +32,9 @@ void main() {
 
   /// Lays [child] out under genuinely unbounded height, which is what a
   /// CustomScrollView gives its slivers.
-  Future<void> pumpInScrollView(WidgetTester tester, Widget child) async {
+  Future<void> pumpInScrollView(WidgetTester tester, Widget child,
+      {List<(CoachBodyPart, SessionCoach)> catalog = const [],
+      List<Protocol> protocols = const []}) async {
     final prefs = await SharedPreferences.getInstance();
     await tester.pumpWidget(
       ProviderScope(
@@ -41,8 +45,13 @@ void main() {
           // polling timers.
           allSessionsProvider.overrideWith((ref) async => []),
           clientListProvider.overrideWith((ref) async => []),
-          protocolListProvider.overrideWith((ref) async => []),
+          protocolListProvider.overrideWith((ref) async => protocols),
+          protocolDetailProvider.overrideWith(
+              (ref, id) async => protocols.firstWhere((x) => x.id == id)),
           hubPairedDevicesProvider.overrideWith((ref) => Stream.value([])),
+          hubPadCatalogProvider.overrideWith((ref) async => catalog),
+          goalTagListProvider.overrideWith((ref) async => []),
+          disciplinesProvider.overrideWith((ref) async => []),
         ],
         child: MaterialApp(
           home: Scaffold(
@@ -75,8 +84,10 @@ void main() {
       (tester) async {
     await pumpInScrollView(
         tester, const HubModuleView(HubModule.quick, HubSize.large));
-    expect(find.text('0 connected · 0 selected · Guest'), findsOneWidget);
-    expect(find.text('No units connected. '), findsOneWidget);
+    // v7: the helper says so and the card stays collapsed to the strip and
+    // the welded Start/chevron pair.
+    expect(find.text('No units connected'), findsOneWidget);
+    expect(find.text('No units connected. '), findsNothing);
     expect(find.text('Start Now'), findsOneWidget);
     // Nothing armed → the button is dimmed, not live.
     final dims = find
@@ -148,7 +159,8 @@ void main() {
     expect(
         find.text('4 checks · last 7 days', findRichText: true),
         findsOneWidget);
-    expect(find.text('Score by day'), findsOneWidget);
+    // v7: no title over the graph.
+    expect(find.text('Score by day'), findsNothing);
     expect(find.text('75'), findsOneWidget); // the counted-up score
     // ALL includes the older miss: 3 of 5.
     expect(find.textContaining('60%'), findsOneWidget);
@@ -165,7 +177,7 @@ void main() {
     expect(
         find.text('5 checks · all time', findRichText: true),
         findsOneWidget);
-    expect(find.text('Score by month'), findsOneWidget);
+    expect(find.text('Score by month'), findsNothing);
   });
 
   testWidgets('Support Recovery offers the four pathways', (tester) async {
@@ -249,21 +261,20 @@ void main() {
       ],
     );
     expect(tester.takeException(), isNull);
-    // Only players count; Grant ran today.
-    expect(find.text('of 3 prepped today'), findsOneWidget);
-    expect(find.text('2 to go · 33% of the squad ready'), findsOneWidget);
+    // Only players count; Grant ran today (v7 KM copy).
+    expect(find.text('1 of 3 have had a session'), findsOneWidget);
     // Maya has never had a session, so she is up next, ahead of Luke.
-    expect(find.text('UP NEXT'), findsOneWidget);
+    expect(find.text('2 still to go · up next, Maya'), findsOneWidget);
+    // v7.3: one tap puts the people still to go on the free units.
+    expect(find.text('Start everyone not done yet (2)'), findsOneWidget);
     final maya = tester.getTopLeft(find.text('Maya')).dx;
     final luke = tester.getTopLeft(find.text('Luke')).dx;
     expect(maya, lessThan(luke));
-    expect(find.text('3 DAYS SINCE LAST'), findsOneWidget);
-    expect(find.text('Grant'), findsNothing); // prepped, so not in "To prep"
-
-    // Game day switches on from the widget.
-    await tester.tap(find.text('Start game day'));
-    await tester.pump(const Duration(seconds: 1));
-    expect(find.text('Game day on'), findsOneWidget);
+    expect(find.text('No sessions yet'), findsOneWidget);
+    expect(find.text('Football · 3 days ago'), findsOneWidget);
+    expect(find.text('Grant'), findsNothing); // had a session: not in "Not yet"
+    // Game day is switched from the Hub header; off, there is no "On" pill.
+    expect(find.text('On'), findsNothing);
   });
 
   testWidgets('Learn leads with the default stack, starred, and shows more',
@@ -335,6 +346,155 @@ void main() {
     expect(t.maxLines, 3);
     expect(t.overflow, TextOverflow.ellipsis);
   });
+  testWidgets('Pad Placements: areas follow the goal, closed until tapped',
+      (tester) async {
+    const set = CoachSet(id: 's1', name: 'Set 1', muscles: []);
+    final catalog = [
+      (
+        const CoachBodyPart(id: 'b1', name: 'Hamstrings'),
+        const SessionCoach(
+            id: 'c1',
+            bodyPartName: 'Hamstrings',
+            supportTypes: [kSupportActivation],
+            sets: {kSupportActivation: [set]}),
+      ),
+      (
+        const CoachBodyPart(id: 'b2', name: 'Lower back'),
+        const SessionCoach(
+            id: 'c2',
+            bodyPartName: 'Lower back',
+            supportTypes: [kSupportRecovery],
+            sets: {kSupportRecovery: [set]}),
+      ),
+    ];
+    await pumpInScrollView(
+        tester, const HubModuleView(HubModule.pads, HubSize.large),
+        catalog: catalog);
+    expect(tester.takeException(), isNull);
+    expect(find.text('Pad Placement Assistant'), findsOneWidget);
+    expect(find.text('Hamstrings'), findsOneWidget);
+    expect(find.text('Lower back'), findsNothing);
+    expect(find.text('Tap a body area to see its pad options.'), findsOneWidget);
+
+    await tester.tap(find.text(kSupportRecovery));
+    await tester.pump();
+    expect(find.text('Hamstrings'), findsNothing);
+    expect(find.text('Lower back'), findsOneWidget);
+  });
+
+  testWidgets(
+      'Pad Placements: a body part with separate activation and recovery '
+      'coaches shows under both goals', (tester) async {
+    const set = CoachSet(id: 's1', name: 'Set 1', muscles: []);
+    final catalog = [
+      (
+        const CoachBodyPart(id: 'b1', name: 'Hamstrings'),
+        const SessionCoach(
+            id: 'act',
+            bodyPartName: 'Hamstrings',
+            supportTypes: [kSupportActivation],
+            sets: {kSupportActivation: [set]}),
+      ),
+      (
+        const CoachBodyPart(id: 'b1', name: 'Hamstrings'),
+        const SessionCoach(
+            id: 'rec',
+            bodyPartName: 'Hamstrings',
+            supportTypes: [kSupportRecovery],
+            sets: {kSupportRecovery: [set]}),
+      ),
+    ];
+    await pumpInScrollView(
+        tester, const HubModuleView(HubModule.pads, HubSize.large),
+        catalog: catalog);
+    expect(find.text('Hamstrings'), findsOneWidget);
+    await tester.tap(find.text(kSupportRecovery));
+    await tester.pump();
+    expect(find.text('Hamstrings'), findsOneWidget);
+  });
+
+  testWidgets('Protocols: groups by goal, one open at a time, row opens inline',
+      (tester) async {
+    const protocols = [
+      Protocol(
+          id: 'p1',
+          templateName: 'Morning Prime',
+          goalTagName: 'Performance & Readiness',
+          description: 'Wakes the area up before training.'),
+      Protocol(
+          id: 'p2',
+          templateName: 'Deep Reset',
+          goalTagName: 'Recovery & Restoration'),
+    ];
+    await pumpInScrollView(
+        tester, const HubModuleView(HubModule.protocols, HubSize.large),
+        protocols: protocols);
+    expect(tester.takeException(), isNull);
+    expect(find.text('Performance & Readiness'), findsOneWidget);
+    expect(find.text('Recovery & Restoration'), findsOneWidget);
+    expect(find.text('Morning Prime'), findsNothing);
+
+    await tester.tap(find.text('Performance & Readiness'));
+    await tester.pumpAndSettle();
+    expect(find.text('Morning Prime'), findsOneWidget);
+    await tester.tap(find.text('Morning Prime'));
+    await tester.pumpAndSettle();
+    expect(find.text('Wakes the area up before training.'), findsOneWidget);
+    expect(find.text('Use this protocol'), findsOneWidget);
+
+    // Opening another group closes the first.
+    await tester.ensureVisible(find.text('Recovery & Restoration'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Recovery & Restoration'));
+    await tester.pumpAndSettle();
+    expect(find.text('Morning Prime'), findsNothing);
+    expect(find.text('Deep Reset'), findsOneWidget);
+  });
+
+  testWidgets('Select protocol sheet: goal tabs, search, pick sets default',
+      (tester) async {
+    const protocols = [
+      Protocol(
+          id: 'p1',
+          templateName: 'Morning Prime',
+          goalTagName: 'Performance & Readiness',
+          apiTotalDurationSeconds: 540),
+      Protocol(
+          id: 'p2',
+          templateName: 'Deep Reset',
+          goalTagName: 'Recovery & Restoration',
+          description: 'Settles tight hamstrings after a long run.'),
+    ];
+    await pumpInScrollView(
+      tester,
+      Builder(
+        builder: (context) => TextButton(
+          onPressed: () => showDefaultProtocolSheet(context),
+          child: const Text('open'),
+        ),
+      ),
+      protocols: protocols,
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Select protocol'), findsOneWidget);
+    expect(find.text('BROWSE BY GOAL'), findsOneWidget);
+    expect(find.text('Morning Prime'), findsOneWidget);
+    expect(find.text('Deep Reset'), findsNothing);
+
+    // Search reaches the description and drops the browse parts.
+    await tester.enterText(find.byType(TextField), 'hamstring');
+    await tester.pumpAndSettle();
+    expect(find.text('BROWSE BY GOAL'), findsNothing);
+    expect(find.text('1 protocol match'), findsOneWidget);
+    expect(find.text('Deep Reset'), findsOneWidget);
+
+    await tester.tap(find.text('Deep Reset'));
+    await tester.pumpAndSettle();
+    expect(find.text('Select protocol'), findsNothing);
+    expect(find.text('Default protocol · Deep Reset'), findsOneWidget);
+  });
+
   testWidgets('the tablet board lays out every module side by side',
       (tester) async {
     // An 11" iPad in portrait. On a tablet the Hub is an auto-fit grid, and
@@ -356,6 +516,9 @@ void main() {
         clientListProvider.overrideWith((ref) async => players),
         protocolListProvider.overrideWith((ref) async => []),
         hubPairedDevicesProvider.overrideWith((ref) => Stream.value([])),
+        hubPadCatalogProvider.overrideWith((ref) async => []),
+        goalTagListProvider.overrideWith((ref) async => []),
+        disciplinesProvider.overrideWith((ref) async => []),
       ],
       child: MaterialApp(
         home: Scaffold(
@@ -392,6 +555,6 @@ void main() {
         greaterThan(left('Support Recovery') + 300));
     expect(top('Quick Start'), lessThan(top('Support Recovery')));
     // The player cards wrap onto rows rather than a sideways rail.
-    expect(find.text('START'), findsNWidgets(players.length));
+    expect(find.text('Start'), findsNWidgets(players.length));
   });
 }

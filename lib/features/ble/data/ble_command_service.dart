@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../services/ble_connector.dart';
 import 'ble_repository.dart';
+import 'unit_names.dart';
 
 /// Raised when a lease BLE command cannot proceed for a device-identity
 /// reason (wrong device, or the firmware MAC could not be resolved). Carries a
@@ -79,17 +80,16 @@ class BleCommandService {
     // Web parity: firmware renames via BLUETOOTH_NAME / bluetoothName
     // (see web useBleSession.setDevicename). A "RENAME"/"name" payload is
     // ignored by the device.
-    final bluetoothName = name.startsWith('Hydra-') ? name : 'Hydra-$name';
-    final success = await _bleRepository.writeJsonToDevice(
+    return _connector.confirmRename(
       deviceId,
-      {
-        'type': 'BLUETOOTH_NAME',
-        'bluetoothName': bluetoothName,
-      },
+      () => _bleRepository.writeJsonToDevice(
+        deviceId,
+        {
+          'type': 'BLUETOOTH_NAME',
+          'bluetoothName': unitWireName(name),
+        },
+      ),
     );
-    if (!success) return false;
-
-    return _connector.waitForConfigAck(deviceId);
   }
 
   Future<bool> sendWifiCredentials(

@@ -47,12 +47,32 @@ class SecureStorageService {
   /// A genuine corruption *exception* (not a transient timeout) also triggers a
   /// best-effort reset so the store becomes writable again and the user can log
   /// in fresh without uninstalling. A timeout never wipes anything.
-  Future<String?> _safeRead(String key) async {
+  ///
+  /// Values are kept in memory once read or written: the auth interceptor
+  /// reads the token for EVERY request, and a burst of parallel Keystore
+  /// reads (Hub + Session Coach) timed out, sending requests with no token →
+  /// 401s → a failed refresh that logged the user out. Static, so every
+  /// instance shares one cache. Concurrent reads of one key share one read.
+  static final Map<String, String?> _cache = {};
+  static final Map<String, Future<String?>> _inFlight = {};
+
+  Future<String?> _safeRead(String key) {
+    if (_cache.containsKey(key)) return Future.value(_cache[key]);
+    return _inFlight[key] ??= _readFromStore(key).whenComplete(() {
+      _inFlight.remove(key);
+    });
+  }
+
+  Future<String?> _readFromStore(String key) async {
     try {
-      return await _storage
+      final value = await _storage
           .read(key: key)
           .timeout(const Duration(seconds: 4));
+      // A write/delete that landed while this read was pending wins.
+      if (!_cache.containsKey(key)) _cache[key] = value;
+      return _cache[key];
     } on TimeoutException {
+      // Not cached: the next read tries the store again.
       devPrint('SECURE STORAGE READ TIMED OUT for $key (proceeding without it)');
       return null;
     } catch (e) {
@@ -69,6 +89,7 @@ class SecureStorageService {
   /// surfaces a real error if persistence truly failed, instead of spinning
   /// forever. A genuine error self-heals the store.
   Future<void> _safeWrite(String key, String value) async {
+    _cache[key] = value;
     try {
       await _storage
           .write(key: key, value: value)
@@ -83,6 +104,7 @@ class SecureStorageService {
 
   /// Deletes a key without ever hanging or throwing.
   Future<void> _safeDelete(String key) async {
+    _cache[key] = null;
     try {
       await _storage.delete(key: key).timeout(const Duration(seconds: 4));
     } on TimeoutException {
@@ -155,6 +177,7 @@ class SecureStorageService {
   }
 
   Future<void> clearAll() async {
+    _cache.clear();
     try {
       await _storage.deleteAll().timeout(const Duration(seconds: 4));
     } on TimeoutException {

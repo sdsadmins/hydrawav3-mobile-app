@@ -29,6 +29,28 @@ class SessionHistoryItem {
   bool get isSessionCoach =>
       sessionType == 'session_coach' || sessionCoach != null;
 
+  /// The post-session check-in: did it help? A plain yes / no answer says so
+  /// itself; any other preset answer counts as yes when ranked 4+ of 5. Null
+  /// when it was not answered (or only with free text).
+  bool? get checkIn {
+    final answers = [
+      for (final p in protocols)
+        for (final qa in p.questionAnswers)
+          if (qa.answer.trim().isNotEmpty) qa,
+    ];
+    for (final qa in answers) {
+      final a = qa.answer.trim().toLowerCase();
+      if (a == 'yes') return true;
+      if (a == 'no') return false;
+    }
+    final ranks = [
+      for (final qa in answers)
+        if (qa.rank > 0) qa.rank,
+    ];
+    if (ranks.isEmpty) return null;
+    return ranks.where((r) => r >= 4).length * 2 >= ranks.length;
+  }
+
   SessionHistoryItem copyWith({
     String? sessionType,
     SessionCoachRun? sessionCoach,
@@ -212,4 +234,30 @@ class DashboardStats {
       raw: json,
     );
   }
+}
+
+/// "2:35 pm".
+String clockLabel(DateTime at) {
+  final l = at.toLocal();
+  final h = l.hour % 12 == 0 ? 12 : l.hour % 12;
+  return '$h:${l.minute.toString().padLeft(2, '0')} '
+      '${l.hour < 12 ? 'am' : 'pm'}';
+}
+
+/// "Today", "Yesterday", "Wed 2 Dec" (with the year when it is not this one).
+String dayLabel(DateTime at, {DateTime? now}) {
+  final l = at.toLocal();
+  final n = now ?? DateTime.now();
+  final days = DateTime.utc(n.year, n.month, n.day)
+      .difference(DateTime.utc(l.year, l.month, l.day))
+      .inDays;
+  if (days == 0) return 'Today';
+  if (days == 1) return 'Yesterday';
+  const wk = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const mo = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+  return '${wk[l.weekday - 1]} ${l.day} ${mo[l.month - 1]}'
+      '${l.year == n.year ? '' : ' ${l.year}'}';
 }

@@ -25,6 +25,7 @@ import '../widgets/live_dial.dart';
 import '../widgets/live_calm_view.dart';
 import '../../../clients/presentation/providers/client_providers.dart';
 import '../widgets/smoothed_countdown.dart';
+import '../widgets/stop_all_sheet.dart';
 import '../../services/protocol_plus_controller.dart';
 import '../../../protocols/presentation/providers/protocol_plus_detail_provider.dart';
 import '../../services/session_sync_service.dart';
@@ -165,6 +166,10 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
   /// What each unit's card last showed, for the Simple view. Written as the
   /// cards build (no setState); the Simple view reads it every second.
   final Map<String, LiveCalmUnit> _calmFeed = {};
+
+  /// When each [_calmFeed] entry was written: a card swiped off screen stops
+  /// updating, and its time left must not be read as current.
+  final Map<String, DateTime> _calmFeedAt = {};
 
   /// Devices with a "Restart this stage" request in flight — drives the
   /// button's own inline spinner and keeps it from being tapped twice.
@@ -1343,6 +1348,99 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
     return c?.displayName;
   }
 
+  /// Units of this phone's OTHER running sessions, for the Simple view: v7
+  /// gives every client being treated a page, whichever card was opened.
+  List<LiveCalmUnit> _otherCalmUnits() {
+    if (!mounted || widget.remoteView) return const [];
+    final clients = ref.read(clientListProvider).valueOrNull ?? const [];
+    final out = <LiveCalmUnit>[];
+    for (final s in ref.read(activeSessionsProvider)) {
+      if (!s.isOwn || s.id == _engineKey || s.id == _activeSessionId) continue;
+      final provider = sessionEngineFamilyProvider(s.id);
+      final e = ref.read(provider);
+      final ctrl = ref.read(provider.notifier);
+      final clientId = ctrl.clientId;
+      final String? who;
+      if (!ctrl.clientContextKnown) {
+        who = null;
+      } else if (clientId == null || clientId.isEmpty) {
+        who = 'Guest';
+      } else {
+        who = clients.where((c) => c.id == clientId).firstOrNull?.displayName;
+      }
+      for (final id in e.deviceStatuses.keys) {
+        final st = e.deviceStatuses[id];
+        if (st != SessionStatus.running && st != SessionStatus.paused) continue;
+        final t = e.deviceTimers[id];
+        final total = t?.totalDuration ?? Duration.zero;
+        final elapsed = t?.elapsed ?? Duration.zero;
+        final paused = st == SessionStatus.paused;
+        final onBreak = e.protocolPlusOnBreakByDevice[id] ?? false;
+        final seq = e.protocolPlusSequenceByDevice[id] ?? const <String>[];
+        out.add(LiveCalmUnit(
+          unit: _deviceLabel(id, fallbackName: s.deviceNames[id]),
+          remaining: t?.remaining ?? Duration.zero,
+          progress: total.inSeconds == 0
+              ? 0
+              : elapsed.inSeconds / total.inSeconds,
+          paused: paused,
+          stage: paused
+              ? 'Paused'
+              : onBreak
+                  ? 'Resting between protocols'
+                  : seq.length > 1
+                      ? seq[(e.protocolPlusIndexByDevice[id] ?? 0)
+                          .clamp(0, seq.length - 1)]
+                      : 'In progress',
+          treatment: e.protocolPlusNameByDevice[id] ??
+              e.protocolByDevice[id]?.templateName ??
+              s.protocolName,
+          who: who,
+          personKey: clientId ?? who ?? s.id,
+        ));
+      }
+    }
+    return out;
+  }
+
+  /// The units running or paused right now, for the Stop all question.
+  List<StopAllUnit> _stopAllUnits(String? who) {
+    if (!mounted) return const [];
+    final engine = widget.remoteView
+        ? _remoteEngineState(ref.read(liveSessionsProvider))
+        : ref.read(sessionEngineFamilyProvider(_engineKey));
+    final live = ref.read(liveSessionsProvider);
+    final ownBle = !widget.remoteView && widget.transport == 'ble';
+    return [
+      for (final id in engine.deviceStatuses.keys)
+        if (engine.deviceStatuses[id] == SessionStatus.running ||
+            engine.deviceStatuses[id] == SessionStatus.paused)
+          () {
+            final paused = engine.deviceStatuses[id] == SessionStatus.paused;
+            final at = _calmFeedAt[id];
+            final fresh = at != null &&
+                DateTime.now().difference(at) < const Duration(seconds: 3);
+            final card = _calmFeed[id];
+            final t = engine.deviceTimers[id];
+            return StopAllUnit(
+              unit: _deviceLabel(id,
+                  fallbackName:
+                      _findBackendLiveDevice(live, id)?.deviceName),
+              who: who,
+              // What the card shows; a card swiped away falls back to the
+              // engine's own clock.
+              remaining: card != null && (fresh || (paused && card.paused))
+                  ? card.remaining
+                  : (t?.remaining ?? Duration.zero),
+              paused: paused,
+              lost: ownBle &&
+                  ref.read(bleDeviceStatusProvider(id)) !=
+                      BleConnectionStatus.connected,
+            );
+          }(),
+    ];
+  }
+
   static String _normalizeMac(String raw) {
     return raw.toLowerCase().replaceAll(RegExp(r'[^0-9a-f]'), '');
   }
@@ -2286,9 +2384,11 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
             engine.deviceStatuses[id] == SessionStatus.paused)
           id,
     ];
+    final calmWho = _calmWho(ctrl);
+    final calmKey = ctrl.clientId ?? calmWho;
     List<LiveCalmUnit> calmUnits() => [
           for (final id in calmIds)
-            _calmFeed[id] ??
+            (_calmFeed[id] ??
                 // a card the pager hasn't built yet: the engine's own clock
                 () {
                   final t = engine.deviceTimers[id];
@@ -2308,7 +2408,9 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
                         engine.protocolByDevice[id]?.templateName ??
                         '',
                   );
-                }(),
+                }())
+                .withPerson(calmWho, calmKey),
+          ..._otherCalmUnits(),
         ];
 
     return Scaffold(
@@ -2452,7 +2554,6 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
             Positioned.fill(
               child: LiveCalmView(
                 read: calmUnits,
-                who: _calmWho(ctrl),
                 onExit: () {
                   if (mounted) setState(() => _calm = false);
                 },
@@ -3097,6 +3198,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
     required String deviceLabel,
     required String protocolName,
     required SessionStatus status,
+    String? who,
   }) {
     // Keyed by ID, not the display label â€” `_outOfRangeTimers` is keyed by the
     // device id, and a label lookup would silently never match.
@@ -3107,28 +3209,44 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
     return Row(
       children: [
         Expanded(
-          child: Text.rich(
-            TextSpan(children: [
-              TextSpan(
-                text: deviceLabel,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w800,
-                  color: pal.ink,
-                ),
-              ),
-              if (protocolName.trim().isNotEmpty)
-                TextSpan(
-                  text: '  $protocolName',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w400,
-                    color: pal.ink3,
+          // v7 leads with the person, then what's running. The unit's name
+          // stays on a second line; with no person known here (a run started
+          // on another device) it leads instead.
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text.rich(
+                TextSpan(children: [
+                  TextSpan(
+                    text: who ?? deviceLabel,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: pal.ink,
+                    ),
                   ),
+                  if (protocolName.trim().isNotEmpty)
+                    TextSpan(
+                      text: '  $protocolName',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w400,
+                        color: pal.ink3,
+                      ),
+                    ),
+                ]),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (who != null)
+                Text(
+                  deviceLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, color: pal.ink3),
                 ),
-            ]),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+            ],
           ),
         ),
         if (showPill) ...[
@@ -4085,6 +4203,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
               deviceId: id,
               deviceLabel: label,
               protocolName: protocolName,
+              who: _calmWho(ctrl),
               status: status,
             ),
             // `.blewarn` â€” the spec's explicit warning that the unit may keep
@@ -4149,6 +4268,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
                         .clamp(0.0, 1.0)
                     : displayProgress;
                 final liveElapsed = displayTotal - liveRemaining;
+                _calmFeedAt[id] = DateTime.now();
                 _calmFeed[id] = LiveCalmUnit(
                   unit: label,
                   remaining: liveRemaining,
@@ -4561,7 +4681,18 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
       }
     }
 
+    final who = _calmWho(ctrl);
     Future<void> onStopAll() async {
+      // v7 asks first when several units would stop. Nothing running (clearing
+      // a finished web session) or one linked unit: straight through.
+      if (stopAllNeedsConfirm(_stopAllUnits(who))) {
+        final stop = await showStopAllSheet(
+          context,
+          read: () => _stopAllUnits(who),
+        );
+        // Kept running, or the session ended while the question was open.
+        if (!stop || !mounted || _stopAllUnits(who).isEmpty) return;
+      }
       if (!widget.remoteView) {
         ctrl.stop();
         return;

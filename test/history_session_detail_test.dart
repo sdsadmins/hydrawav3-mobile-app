@@ -86,14 +86,15 @@ void main() {
       'Support recovery',
       'Set 1 · Calf',
       'Set 2 · Above knee',
-      // the unit's registered name; an unregistered one reads generically
-      'Bench unit',
+      // an unregistered unit reads generically
       'Hydrawav3 unit',
       '5s',
       '20s',
     ]) {
       expect(find.text(detail), findsOneWidget);
     }
+    // the unit's registered name: in the facts and on its set
+    expect(find.text('Bench unit'), findsNWidgets(2));
     // raw ids and addresses are not shown
     for (final raw in ['protocol-1', 'plus-template-2', 'AA:BB:CC', 'DD:EE:FF']) {
       expect(find.text(raw), findsNothing);

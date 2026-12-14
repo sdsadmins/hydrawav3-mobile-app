@@ -124,6 +124,25 @@ class _SessionCoachCardState extends ConsumerState<SessionCoachCard> {
   /// Display only — units, protocols and timing are the same either way.
   bool _mirror = false;
 
+  // ── one 3D body for the whole card ──────────────────────────────────────
+  // The body starts loading (hidden) as soon as the card opens, while the
+  // user picks a body part and goal, and the SAME viewer is shown at the
+  // sets step — so it is usually ready by then instead of starting cold.
+  // It is drawn under the card's content and pinned to the sets step's slot
+  // with a LayerLink (a new link per step key, so an outgoing step's slot
+  // never competes with the new one).
+  LayerLink _viewerLink = LayerLink();
+  String _viewerLinkKey = '';
+
+  /// The slot's size, measured at the sets step (the hidden load before it
+  /// uses a phone-width guess; the viewer re-fits on resize).
+  Size? _viewerSize;
+
+  /// What the sets step wants the viewer to show; empty before it.
+  List<Map<String, dynamic>> _viewerMarkers = const [];
+  List<Map<String, Object>> _viewerHighlights = const [];
+  VoidCallback? _viewerAction;
+
   void _reset() {
     setState(() {
       _mirror = false;
@@ -575,7 +594,7 @@ class _SessionCoachCardState extends ConsumerState<SessionCoachCard> {
         boxShadow: p.shadow,
       ),
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
-      child: Column(
+      child: _withViewer(Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // ── header ──────────────────────────────────────────────────────
@@ -678,7 +697,7 @@ class _SessionCoachCardState extends ConsumerState<SessionCoachCard> {
                 children: [...previous, if (current != null) current],
               ),
               child: KeyedSubtree(
-                key: ValueKey('step$_step${_body?.id}$_goal'),
+                key: ValueKey(_stepKey),
                 child: switch (_step) {
                   0 => _bodyStep(p),
                   1 => _goalStep(p),
@@ -688,7 +707,93 @@ class _SessionCoachCardState extends ConsumerState<SessionCoachCard> {
             ),
           ],
         ],
-      ),
+      )),
+    );
+  }
+
+  String get _stepKey => 'step$_step${_body?.id}$_goal';
+
+  /// The card's content over the one shared 3D body (see [_viewerLink]).
+  /// Built after the content, so the sets step has already said what the
+  /// viewer should show this frame.
+  Widget _withViewer(Widget content) {
+    if (!_open || widget.bodyBuilder != null) {
+      _viewerMarkers = const [];
+      _viewerHighlights = const [];
+      _viewerAction = null;
+      return content;
+    }
+    final atSets = _step >= 2;
+    if (!atSets) {
+      _viewerMarkers = const [];
+      _viewerHighlights = const [];
+      _viewerAction = null;
+    }
+    final size = _viewerSize ??
+        Size(MediaQuery.sizeOf(context).width - 56,
+            HwTablet.of(context) ? 420 : 300);
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned(
+          left: 0,
+          top: 0,
+          child: CompositedTransformFollower(
+            link: _viewerLink,
+            // Not drawn (and not touchable) until the sets step's slot is
+            // on screen — but kept alive, so the model keeps loading.
+            showWhenUnlinked: false,
+            child: SizedBox.fromSize(
+              size: size,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(18),
+                child: CoachBodyView(
+                  markers: _viewerMarkers,
+                  muscleHighlights: _viewerHighlights,
+                  lightStage: true,
+                  showViewSwitch: false,
+                  onAction: _viewerAction,
+                ),
+              ),
+            ),
+          ),
+        ),
+        content,
+      ],
+    );
+  }
+
+  /// The sets step's place for the 3D body: an empty, measured box the
+  /// shared viewer is pinned under (its border is drawn on top).
+  Widget _viewerSlot(RefPalette p, double height) {
+    final key = _stepKey;
+    if (key != _viewerLinkKey) {
+      _viewerLinkKey = key;
+      _viewerLink = LayerLink();
+    }
+    return CompositedTransformTarget(
+      link: _viewerLink,
+      child: LayoutBuilder(builder: (context, c) {
+        final size = Size(c.maxWidth, height);
+        if (c.maxWidth.isFinite && size != _viewerSize) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && size != _viewerSize) {
+              setState(() => _viewerSize = size);
+            }
+          });
+        }
+        // Touches go through to the 3D body underneath (rotate, pinch,
+        // Expand); the box only draws the border.
+        return IgnorePointer(
+            child: Container(
+          height: height,
+          // `.v6pg-3d`: 18 radius, 1px line border over the stage
+          foregroundDecoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: p.line),
+          ),
+        ));
+      }),
     );
   }
 
@@ -910,34 +1015,23 @@ class _SessionCoachCardState extends ConsumerState<SessionCoachCard> {
     final set = sets[idx];
     final tablet = HwTablet.of(context);
 
+    final viewerHeight = tablet ? 420.0 : 300.0;
+    // The shared viewer (built in [_withViewer]) shows this set.
+    _viewerMarkers = set.markers;
+    _viewerHighlights = set.muscleHighlights;
+    _viewerAction = () => CoachBodyFullScreen.open(
+          context,
+          title: '${body.name} · ${_goalShort(goal)}',
+          sets: _fullSets(coach, sets),
+          initialIndex: idx,
+        );
     final viewer = SizedBox(
-      height: tablet ? 420 : 300,
+      height: viewerHeight,
       child: Stack(
         children: [
           Positioned.fill(
               child: widget.bodyBuilder?.call(set.markers) ??
-                  Container(
-                    // `.v6pg-3d`: 18 radius, 1px line border over the stage
-                    foregroundDecoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: p.line),
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(18),
-                      child: CoachBodyView(
-                        markers: set.markers,
-                        muscleHighlights: set.muscleHighlights,
-                        lightStage: true,
-                        showViewSwitch: false,
-                        onAction: () => CoachBodyFullScreen.open(
-                          context,
-                          title: '${body.name} · ${_goalShort(goal)}',
-                          sets: _fullSets(coach, sets),
-                          initialIndex: idx,
-                        ),
-                      ),
-                    ),
-                  )),
+                  _viewerSlot(p, viewerHeight)),
           if (canMirror)
             Positioned(
               left: 10,

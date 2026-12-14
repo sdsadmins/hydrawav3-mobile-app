@@ -99,12 +99,13 @@ class RefPalette {
     required this.shadowLg,
   });
 
-  /// `--sun-grad: linear-gradient(135deg,#E0B896,#B5825F)` — identical in both
-  /// themes (dark overrides no gradient token).
+  /// v7 `--sun-grad: linear-gradient(100deg,#DEB393 0%,#C69E83 45%,#B27D5C
+  /// 100%)` — identical in both themes.
   static const _sunGrad = LinearGradient(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-    colors: [Color(0xFFE0B896), Color(0xFFB5825F)],
+    begin: Alignment(-1, -.18),
+    end: Alignment(1, .18),
+    colors: [Color(0xFFDEB393), Color(0xFFC69E83), Color(0xFFB27D5C)],
+    stops: [0, .45, 1],
   );
 
   /// `--moon-grad: linear-gradient(135deg,#3D5260,#1F2B33)`.
@@ -117,14 +118,59 @@ class RefPalette {
   static RefPalette of(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark ? dark : light;
 
+  bool get _isDark => identical(this, dark);
+
+  // ---- v7 additions (J8-hairline, G2/J4 live, LI-contrast) ---------------
+
+  /// `--line-ctl`: the border of an ordinary control (chips, icon buttons).
+  Color get lineCtl =>
+      _isDark ? const Color(0xFF9A9188) : const Color(0xFF89817B);
+
+  /// `--line-sel`: the border of a selected control / unit row.
+  Color get lineSel =>
+      _isDark ? const Color(0xFFC69E83) : const Color(0xFF9A7B66);
+
+  /// `--live`: connected / game-day green.
+  Color get live => _isDark ? const Color(0xFF6FBF98) : const Color(0xFF2F6E52);
+  Color get liveSoft =>
+      _isDark ? const Color(0xFF1E2C2F) : const Color(0xFFE4EFE8);
+  Color get liveInk =>
+      _isDark ? const Color(0xFF8FD2B0) : const Color(0xFF2A6049);
+
+  /// Text on a [live] fill.
+  Color get liveFg => _isDark ? const Color(0xFF0F2019) : Colors.white;
+
+  /// `--lt-good` / `--lt-low`: status text that stays legible.
+  Color get ltGood =>
+      _isDark ? const Color(0xFF7CCBA4) : const Color(0xFF2B6B4E);
+  Color get ltLow => _isDark ? const Color(0xFFEE8E7B) : const Color(0xFFA3402F);
+
+  /// `--pro-activate`: the protocol strip fill (Quick Start).
+  Color get proActivate =>
+      _isDark ? const Color(0xFF2A2521) : const Color(0xFFF0E4DE);
+
+  /// `--warm-tile` / `--warm-ink`: section icon tiles.
+  Gradient get warmTile => LinearGradient(
+        begin: const Alignment(-.7, -1),
+        end: const Alignment(.7, 1),
+        colors: _isDark
+            ? const [Color(0xFF32414D), Color(0xFF243039)]
+            : const [Color(0xFFEFE4D9), Color(0xFFDCCBBD)],
+      );
+  Color get warmInk =>
+      _isDark ? const Color(0xFFD8C6B6) : const Color(0xFF6B4A32);
+
+  /// `.v5h-slink`: section links.
+  Color get link => _isDark ? const Color(0xFFC69E83) : const Color(0xFF8A5F42);
+
   static const RefPalette light = RefPalette(
     copper: Color(0xFFC69E83),
-    copperInk: Color(0xFF8A5F42),
+    copperInk: Color(0xFF845B40),
     copperDeep: Color(0xFFA87B5C),
     tan: Color(0xFFDDCABF),
-    tanSoft: Color(0xFFF2E9E2),
+    tanSoft: Color(0xFFEFE4DC),
     good: Color(0xFF3F8F6B),
-    goodSoft: Color(0xFFE3F0E9),
+    goodSoft: Color(0xFFDDEEE6),
     mid: Color(0xFFD99A4E),
     midSoft: Color(0xFFF7ECDC),
     low: Color(0xFFC2604E),
@@ -135,41 +181,40 @@ class RefPalette {
     set2: Color(0xFF84936F),
     set3: Color(0xFF9A8B7A),
     card: Color(0xFFFFFFFF),
-    card2: Color(0xFFFBF8F5),
+    card2: Color(0xFFF7F3F0),
     chipBg: Color(0xFFFFFFFF),
-    bg: Color(0xFFF6F2EE),
-    bg2: Color(0xFFEFE9E3),
+    bg: Color(0xFFF1ECE7),
+    bg2: Color(0xFFE9E3DD),
     ink: Color(0xFF1A1A1A),
-    ink2: Color(0xFF5C5650),
-    ink3: Color(0xFF948B82),
-    line: Color.fromRGBO(26, 26, 26, 0.09),
+    ink2: Color(0xFF5E5852),
+    ink3: Color(0xFF6C6561),
+    line: Color.fromRGBO(26, 26, 26, 0.08),
     line2: Color.fromRGBO(26, 26, 26, 0.05),
-    divider: Color.fromRGBO(198, 158, 131, 0.45),
-    cardline: Color.fromRGBO(198, 158, 131, 0.55),
-    ringTrack: Color(0xFFEAE2DA),
+    divider: Color.fromRGBO(26, 26, 26, 0.07),
+    cardline: Color.fromRGBO(26, 26, 26, 0.06),
+    ringTrack: Color(0xFFE9E1DB),
     heroGrad: LinearGradient(
-      begin: Alignment.topRight,
-      end: Alignment.bottomLeft,
-      colors: [Color(0xFF243541), Color(0xFF1F2B33), Color(0xFF192A35)],
-      stops: [0.0, 0.55, 1.0],
+      begin: Alignment(-.34, -1),
+      end: Alignment(.34, 1),
+      colors: [Color(0xFF27323A), Color(0xFF222D34), Color(0xFF1F2A31)],
+      stops: [0.0, 0.6, 1.0],
     ),
     sunGrad: _sunGrad,
     moonGrad: _moonGrad,
     shadow: [
-      BoxShadow(color: Color(0x0D1F2B33), blurRadius: 2, offset: Offset(0, 1)),
-      BoxShadow(color: Color(0x121F2B33), blurRadius: 24, offset: Offset(0, 8)),
+      BoxShadow(color: Color(0x0A1F2B33), blurRadius: 2, offset: Offset(0, 1)),
+      BoxShadow(color: Color(0x0F1F2B33), blurRadius: 14, offset: Offset(0, 4)),
     ],
     shadowLg: [
       BoxShadow(color: Color(0x141F2B33), blurRadius: 6, offset: Offset(0, 2)),
-      BoxShadow(color: Color(0x241F2B33), blurRadius: 48, offset: Offset(0, 18)),
+      BoxShadow(color: Color(0x1F1F2B33), blurRadius: 34, offset: Offset(0, 14)),
     ],
   );
 
   static const RefPalette dark = RefPalette(
     copper: Color(0xFFC69E83),
-    // dark: every `--copper-ink` usage swaps to `--copper` (styles.css :87,
-    // :123, :180, :196, :202, :375, :401, :590).
-    copperInk: Color(0xFFC69E83),
+    // v7 J7-contrast: copper-ink lifted to #C8A187 on dark surfaces.
+    copperInk: Color(0xFFC8A187),
     copperDeep: Color(0xFFA87B5C),
     tan: Color(0xFFDDCABF),
     tanSoft: Color(0xFF2A3238),
@@ -184,30 +229,30 @@ class RefPalette {
     set1: Color(0xFF71838F),
     set2: Color(0xFF84936F),
     set3: Color(0xFF9A8B7A),
-    card: Color(0xFF1C252B),
+    card: Color(0xFF1B242A),
     card2: Color(0xFF212C33),
     chipBg: Color(0xFF232E35),
     bg: Color(0xFF101518),
     bg2: Color(0xFF151C21),
     ink: Color(0xFFF4EFEA),
     ink2: Color(0xFFC0B7AE),
-    ink3: Color(0xFF877E75),
+    ink3: Color(0xFFAFA8A1),
     line: Color.fromRGBO(244, 239, 234, 0.10),
     line2: Color.fromRGBO(244, 239, 234, 0.05),
-    divider: Color.fromRGBO(198, 158, 131, 0.34),
-    cardline: Color.fromRGBO(198, 158, 131, 0.32),
+    divider: Color.fromRGBO(244, 239, 234, 0.08),
+    cardline: Color.fromRGBO(244, 239, 234, 0.07),
     ringTrack: Color(0xFF2A353C),
     heroGrad: LinearGradient(
-      begin: Alignment.topRight,
-      end: Alignment.bottomLeft,
-      colors: [Color(0xFF2A3D4A), Color(0xFF1F2B33), Color(0xFF141F26)],
-      stops: [0.0, 0.55, 1.0],
+      begin: Alignment(-.34, -1),
+      end: Alignment(.34, 1),
+      colors: [Color(0xFF2A3D4A), Color(0xFF22323C), Color(0xFF1A2830)],
+      stops: [0.0, 0.6, 1.0],
     ),
     sunGrad: _sunGrad,
     moonGrad: _moonGrad,
     shadow: [
-      BoxShadow(color: Color(0x40000000), blurRadius: 8, offset: Offset(0, 2)),
-      BoxShadow(color: Color(0x4D000000), blurRadius: 24, offset: Offset(0, 8)),
+      BoxShadow(color: Color(0x40000000), blurRadius: 2, offset: Offset(0, 1)),
+      BoxShadow(color: Color(0x47000000), blurRadius: 18, offset: Offset(0, 6)),
     ],
     shadowLg: [
       BoxShadow(color: Color(0x4D000000), blurRadius: 6, offset: Offset(0, 2)),
@@ -220,8 +265,9 @@ class RefPalette {
 class HwRadius {
   HwRadius._();
   static const double xl = 22;
-  static const double lg = 18;
-  static const double md = 15;
+  // v7 re-skin (html:672-673): cards 16, controls 13.
+  static const double lg = 16;
+  static const double md = 13;
   static const double sm = 11;
   static const double xs = 8;
   static const double pill = 999;

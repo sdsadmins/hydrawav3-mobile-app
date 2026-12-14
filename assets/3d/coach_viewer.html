@@ -42,6 +42,28 @@
   </div>
 </div>
 <div class="hint">Drag a pad onto the body · drag to rotate · pinch to zoom</div>
+<script>
+/* app: the viewer posts its events ("ready", "error", …) to
+   window.Hydrawav3.postMessage; hand them to the Flutter handler so the app
+   shows the body the moment it is parsed instead of polling for it. Events
+   sent before the bridge is up are queued and flushed when it is. */
+(function () {
+  var q = [];
+  function send(t) {
+    var f = window.flutter_inappwebview;
+    if (f && typeof f.callHandler === 'function') {
+      try { f.callHandler('hwViewer', t); } catch (e) {}
+      return true;
+    }
+    return false;
+  }
+  window.Hydrawav3 = { postMessage: function (t) { if (!send(t)) q.push(t); } };
+  window.addEventListener('flutterInAppWebViewPlatformReady', function () {
+    var pending = q; q = [];
+    pending.forEach(function (t) { if (!send(t)) q.push(t); });
+  });
+})();
+</script>
 <script src="coach_viewer.bundle.js"></script>
 <script>
 /* app: the viewer draws only on change — any API call (markers, views,

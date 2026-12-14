@@ -113,13 +113,13 @@ void main() {
     ));
     await tester.pump();
     await tester.pump(const Duration(seconds: 2));
-    // prepped players sit under the Prepped filter
-    await tester.tap(find.textContaining('Prepped').first);
+    // v7: players who ran today sit under the "Had a session" filter
+    await tester.tap(find.textContaining('Had a session').first);
     for (var k = 0; k < 4; k++) {
       await tester.pump(const Duration(milliseconds: 200));
     }
-    // the card's prepped time is local and short
-    expect(find.text('PREPPED ✓ · 9:40'), findsOneWidget);
+    // the tile's time is local and short
+    expect(find.textContaining('Had a session · 9:40'), findsOneWidget);
     {
       final dir = Platform.environment['SHOTS'];
       if (dir != null) {

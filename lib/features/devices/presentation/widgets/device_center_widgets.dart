@@ -11,7 +11,11 @@ import '../../../ble/presentation/providers/ble_connection_provider.dart';
 import '../../../session/presentation/providers/busy_devices_provider.dart';
 import '../../domain/device_model.dart';
 import '../providers/wifi_devices_provider.dart';
+import '../../../ble/data/unit_names.dart';
 import '../screens/device_list_screen.dart' show pairedDevicesProvider;
+import 'plan_sheet.dart' show PlanPrimaryButton;
+import 'unit_rename_sheet.dart';
+import 'unit_sessions_card.dart';
 
 /// How a registered unit is reachable right now. Only a Bluetooth link is
 /// known to the app; anything else reads as "not connected".
@@ -219,7 +223,7 @@ class UnitStatusPill extends StatelessWidget {
   }
 }
 
-/// One unit in the Device Center list (v6 `.devcard`).
+/// One unit in the Unit Center list (v6 `.devcard`).
 class DeviceUnitCard extends ConsumerWidget {
   final DeviceInfo device;
   final List<String> candidates;
@@ -243,7 +247,7 @@ class DeviceUnitCard extends ConsumerWidget {
 
     return Semantics(
       button: true,
-      label: '${device.name}, '
+      label: '${unitDisplayName(device.name)}, '
           '${link.busy ? 'in use' : link.connected ? 'ready' : 'not connected'}',
       child: Material(
         color: p.card,
@@ -267,7 +271,7 @@ class DeviceUnitCard extends ConsumerWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          device.name,
+                          unitDisplayName(device.name),
                           style: TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w800,
@@ -282,7 +286,7 @@ class DeviceUnitCard extends ConsumerWidget {
                           children: [
                             Text(
                               link.connected
-                                  ? 'Bluetooth · direct'
+                                  ? 'Direct'
                                   : 'Not connected',
                               style: meta,
                             ),
@@ -312,13 +316,13 @@ class DeviceUnitCard extends ConsumerWidget {
 }
 
 /// v6 `renderDevDetail` — one unit: its name, status, facts and every action
-/// the Device Center offers, each calling the same flow as before.
+/// the Unit Center offers, each calling the same flow as before.
 class DeviceDetailPage extends ConsumerWidget {
   final DeviceInfo device;
   final List<String> candidates;
-  final VoidCallback onRename;
-  final VoidCallback onWifi;
-  final VoidCallback onLocate;
+
+  /// Locate this unit; the id is its live link, null when not connected.
+  final ValueChanged<String?> onLocate;
   final VoidCallback onReport;
   final VoidCallback onHandOff;
   final VoidCallback onUnregister;
@@ -327,8 +331,6 @@ class DeviceDetailPage extends ConsumerWidget {
     super.key,
     required this.device,
     required this.candidates,
-    required this.onRename,
-    required this.onWifi,
     required this.onLocate,
     required this.onReport,
     required this.onHandOff,
@@ -387,7 +389,7 @@ class DeviceDetailPage extends ConsumerWidget {
     final rows = <(String, Widget)>[
       (
         'Connection',
-        Text(link.connected ? 'Bluetooth · direct' : 'Not connected',
+        Text(link.connected ? 'Direct' : 'Not connected',
             style: val())
       ),
       if (rssi != null)
@@ -457,42 +459,24 @@ class DeviceDetailPage extends ConsumerWidget {
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
                       color: p.ink2)),
-              const SizedBox(height: 8),
-              Container(
-                width: double.infinity,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-                decoration: BoxDecoration(
-                  color: p.bg2,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: p.cardline),
-                ),
-                child: Text(live.name,
-                    style: TextStyle(fontSize: 15, color: p.ink)),
+              const SizedBox(height: 4),
+              Text(unitDisplayName(live.name),
+                  style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: p.ink)),
+              const SizedBox(height: 10),
+              // v7 `LK-unitname`: find it nearby, connect, rename, confirm.
+              PlanPrimaryButton(
+                label: 'Connect and rename',
+                onTap: () =>
+                    showUnitRenameSheet(context, link.bleId ?? live.macAddress),
               ),
-              const SizedBox(height: 12),
-              Semantics(
-                button: true,
-                child: Material(
-                  color: const Color(0xFF1F2B33),
-                  borderRadius: BorderRadius.circular(14),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: onRename,
-                    child: const Padding(
-                      padding:
-                          EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-                      child: Text(
-                        'Rename — sent over Bluetooth',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+              const SizedBox(height: 8),
+              Text(
+                'The app finds the unit nearby, connects to it, and saves the '
+                'new name on the unit.',
+                style: TextStyle(fontSize: 12.5, height: 1.4, color: p.ink3),
               ),
             ],
           ),
@@ -512,17 +496,19 @@ class DeviceDetailPage extends ConsumerWidget {
         ),
         const SizedBox(height: 14),
 
+        UnitSessionsCard(mac: live.macAddress),
+        const SizedBox(height: 14),
+
         // ── actions ────────────────────────────────────────────────────────
-        soft('Update WiFi network', Icons.wifi_rounded, onWifi),
-        const SizedBox(height: 10),
         Row(
           children: [
             Expanded(
-                child: soft('Locate', Icons.my_location_rounded, onLocate)),
+                child: soft('Locate', Icons.my_location_rounded,
+                    () => onLocate(link.bleId))),
             const SizedBox(width: 10),
             Expanded(
                 child:
-                    soft('Device report', Icons.fact_check_rounded, onReport)),
+                    soft('Unit report', Icons.fact_check_rounded, onReport)),
           ],
         ),
         const SizedBox(height: 14),
@@ -537,7 +523,7 @@ class DeviceDetailPage extends ConsumerWidget {
               Row(
                 children: [
                   Expanded(
-                    child: Text('Device lease',
+                    child: Text('Unit lease',
                         style: TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w800,
@@ -561,7 +547,7 @@ class DeviceDetailPage extends ConsumerWidget {
               const SizedBox(height: 6),
               Text(
                 'Hand this unit to a client for at-home sessions. Pick the '
-                'client in Users to set up the lease.',
+                'client in Clients to set it up.',
                 style: TextStyle(fontSize: 13.5, height: 1.45, color: p.ink3),
               ),
               const SizedBox(height: 12),
@@ -574,7 +560,7 @@ class DeviceDetailPage extends ConsumerWidget {
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
                         horizontal: 16, vertical: 12),
-                    child: Text('Start hand-off',
+                    child: Text('Send home with a client',
                         style: TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w800,
@@ -650,7 +636,7 @@ class DeviceDetailPage extends ConsumerWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(live.name,
+                      Text(unitDisplayName(live.name),
                           style: TextStyle(
                               fontSize: tablet ? 20 : 19,
                               fontWeight: FontWeight.w800,
@@ -658,7 +644,7 @@ class DeviceDetailPage extends ConsumerWidget {
                       const SizedBox(height: 2),
                       Text(
                           link.connected
-                              ? 'Bluetooth · direct'
+                              ? 'Direct'
                               : 'Not connected',
                           style: TextStyle(fontSize: 13, color: p.ink3)),
                     ],

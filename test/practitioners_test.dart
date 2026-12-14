@@ -144,7 +144,7 @@ void main() {
 
   testWidgets('a practitioner does not see Manage users', (tester) async {
     await pumpMore(tester, ['PRACTITIONER']);
-    expect(find.text('Manage users'), findsNothing);
+    expect(find.text('Team'), findsNothing);
     await drain(tester);
   });
 
@@ -154,11 +154,11 @@ void main() {
       '(${width > 600 ? 'tablet' : 'phone'})', (tester) async {
     final repo =
         await pumpMore(tester, ['PRIMARY ACCOUNT - ADMIN'], width: width);
-    expect(find.text('Manage users'), findsNWidgets(2));
-    expect(find.text('2 practitioners'), findsNWidgets(2));
+    expect(find.text('Team'), findsOneWidget);
+    expect(find.text('2 practitioners'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('Manage users').first);
-    await tester.tap(find.text('Manage users').first);
+    await tester.ensureVisible(find.text('Team').first);
+    await tester.tap(find.text('Team').first);
     await settle(tester);
     expect(find.text('Dana Whitfield'), findsOneWidget);
     expect(find.text('danaw · Physiotherapist'), findsOneWidget);

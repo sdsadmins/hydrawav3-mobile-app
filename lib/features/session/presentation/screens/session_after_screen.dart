@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,6 +30,10 @@ import '../providers/pending_outcomes_provider.dart';
 /// "outcome pulse" built from the FIRST question of the FIRST protocol, so a
 /// protocol with two questions only ever asked one, and any answer option that
 /// wasn't recognisably a yes or a no was unreachable.
+///
+/// F-18: one check-in per person. When the same client's other sessions stopped
+/// with this one, they share this screen and one answer is saved on all of them
+/// (v7 `LB-records` `sitting`). Different people get their own.
 ///
 /// The session is logged to history whichever way this screen is left — the
 /// "Save & done" button is a shortcut, never a requirement. See
@@ -66,9 +71,28 @@ class _SessionAfterScreenState extends ConsumerState<SessionAfterScreen> {
 
   bool _saving = false;
 
+  /// v7 `40-recap` E8: a fresh headline each time a session finishes.
+  static const _headlines = [
+    'Nice work!',
+    'Excellent!',
+    'Well done!',
+    'Amazing job!',
+    'Fantastic!',
+    'Way to go!',
+    'Beautifully done!',
+  ];
+  late final String _headline =
+      _headlines[math.Random().nextInt(_headlines.length)];
+
   /// True once the record has been handed to [PendingOutcomesNotifier] — stops
   /// [dispose] from logging it a second time.
   bool _logged = false;
+
+  /// Sessions this one check-in covers, this screen's own first.
+  late final Set<String> _ids;
+
+  /// Sessions ending this close together are one sitting.
+  static const _sameSitting = Duration(seconds: 60);
 
   /// Captured in [initState]: `ref` is no longer usable once dispose runs.
   late final PendingOutcomesNotifier _outcomes;
@@ -83,18 +107,36 @@ class _SessionAfterScreenState extends ConsumerState<SessionAfterScreen> {
       'pendingExists=${ref.read(pendingOutcomesProvider.notifier).getById(widget.sessionId) != null}',
     );
     _outcomes = ref.read(pendingOutcomesProvider.notifier);
+    _ids = {widget.sessionId};
     // Hold back the automatic save while the user is answering, so their
     // answers still ride along on the single `/intake` POST.
     _outcomes.markUnderReview(widget.sessionId);
+    _join();
+    // With Stop all the person's other sessions end a moment after this one.
+    ref.listenManual(pendingOutcomesProvider, (_, __) {
+      if (!_logged && mounted && _join()) setState(() {});
+    });
+  }
 
-    for (final section in _sections) {
-      for (final q in section.questions) {
-        if (q.answers.isEmpty) {
-          _freeText[_key(section.protocolName, q.text)] =
-              TextEditingController();
-        }
+  /// Adds the same person's sessions that stopped together with this one.
+  /// True when one was added.
+  bool _join() {
+    final first = _pending;
+    final who = first?.clientId;
+    if (first == null || who == null) return false;
+    var added = false;
+    for (final e in ref.read(pendingOutcomesProvider)) {
+      if (e.answers != null ||
+          e.clientId != who ||
+          e.stoppedEarly != first.stoppedEarly ||
+          e.createdAt.difference(first.createdAt).abs() > _sameSitting) {
+        continue;
       }
+      if (!_ids.add(e.sessionId)) continue;
+      _outcomes.markUnderReview(e.sessionId);
+      added = true;
     }
+    return added;
   }
 
   @override
@@ -106,13 +148,16 @@ class _SessionAfterScreenState extends ConsumerState<SessionAfterScreen> {
     // Left by ANY route — back gesture, nav tab, system back — still logs the
     // session, with whatever was answered.
     if (!_logged) {
-      unawaited(_outcomes.autoLog(
-        widget.sessionId,
-        outcomes: _collectOutcomes(),
-        force: true,
-      ));
+      _logged = true;
+      for (final e in _entries) {
+        unawaited(_outcomes.autoLog(
+          e.sessionId,
+          outcomes: _collectOutcomes(e),
+          force: true,
+        ));
+      }
     }
-    _outcomes.clearUnderReview(widget.sessionId);
+    _ids.forEach(_outcomes.clearUnderReview);
     for (final c in _freeText.values) {
       c.dispose();
     }
@@ -122,26 +167,73 @@ class _SessionAfterScreenState extends ConsumerState<SessionAfterScreen> {
 
   PendingSessionOutcome? get _pending => _outcomes.getById(widget.sessionId);
 
-  /// Every protocol that ran, with its configured questions. Plus runs list one
-  /// section per sub-protocol.
-  List<({String protocolName, List<ProtocolQuestion> questions})>
-      get _sections =>
-          _pending?.sheetProtocolQuestions ??
-          const <({String protocolName, List<ProtocolQuestion> questions})>[];
+  /// Every session this check-in covers that is still queued.
+  List<PendingSessionOutcome> get _entries =>
+      _ids.map(_outcomes.getById).whereType<PendingSessionOutcome>().toList();
+
+  /// Every protocol that ran, with the questions to ask. Plus runs list one
+  /// section per sub-protocol. Across sessions the same question is asked once.
+  List<_Section> get _sections {
+    final entries = _entries;
+    final out = <_Section>[];
+    final asked = <String>{};
+    for (final e in entries) {
+      final mine = <String>{};
+      for (final section in e.sheetProtocolQuestions) {
+        final questions = [
+          for (final q in section.questions)
+            if (!asked.contains(_same(q))) q,
+        ];
+        mine.addAll(section.questions.map(_same));
+        if (questions.isNotEmpty &&
+            !out.any((o) => o.protocolName == section.protocolName)) {
+          out.add((protocolName: section.protocolName, questions: questions));
+        }
+      }
+      asked.addAll(mine);
+    }
+    return out;
+  }
+
+  /// Two questions are the same when the words and the answers are.
+  static String _same(ProtocolQuestion q) => [
+        q.text.trim().toLowerCase(),
+        for (final a in q.answers) a.answer.trim().toLowerCase(),
+      ].join('|');
+
+  TextEditingController _controller(String key) =>
+      _freeText.putIfAbsent(key, TextEditingController.new);
+
+  /// What was answered under [key], with its question's own kind of input.
+  String _answerAt(String protocol, ProtocolQuestion q) {
+    final k = _key(protocol, q.text);
+    return q.answers.isNotEmpty
+        ? (_selected[k] ?? '')
+        : (_freeText[k]?.text.trim() ?? '');
+  }
+
+  /// The answer for one session's question: its own, or the one given to the
+  /// same question under another session of this sitting.
+  String _answerFor(String protocol, ProtocolQuestion q, List<_Section> shown) {
+    final own = _answerAt(protocol, q);
+    if (own.isNotEmpty) return own;
+    if (shown.any((s) =>
+        s.protocolName == protocol &&
+        s.questions.any((x) => _same(x) == _same(q)))) {
+      return '';
+    }
+    for (final s in shown) {
+      for (final x in s.questions) {
+        if (_same(x) == _same(q)) return _answerAt(s.protocolName, x);
+      }
+    }
+    return '';
+  }
 
   /// Snapshot wins; the constructor args only override it for a caller that has
   /// fresher engine state.
   bool get _stoppedEarly =>
       widget.stoppedEarly ?? (_pending?.stoppedEarly ?? false);
-
-  int get _remainingSeconds {
-    final override = widget.remainingSeconds;
-    if (override != null) return override;
-    final pending = _pending;
-    if (pending == null) return 0;
-    return (pending.totalDurationSeconds - pending.elapsedSeconds)
-        .clamp(0, 86400);
-  }
 
   String _playerLabel(PendingSessionOutcome? pending) {
     if (pending?.clientId == null) return 'Guest';
@@ -154,30 +246,41 @@ class _SessionAfterScreenState extends ConsumerState<SessionAfterScreen> {
 
   String _sessionSubtitle(PendingSessionOutcome? pending) {
     final who = _playerLabel(pending);
-    final proto = pending?.protocolName ?? 'Session';
-    return '$who · $proto';
+    final entries = _entries;
+    final names = {for (final e in entries) e.protocolName};
+    final proto = names.isEmpty
+        ? (pending?.protocolName ?? 'Session')
+        : names.join(', ');
+    final units = {for (final e in entries) ...e.deviceIds}.length;
+    return units > 1 ? '$who · $proto · on $units units' : '$who · $proto';
   }
 
-  String _fmtRemaining(int sec) {
-    final s = sec.clamp(0, 86400);
-    return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+  /// How long the run actually lasted, or 0 when that isn't known.
+  int get _elapsedSeconds {
+    final pending = _pending;
+    if (pending == null) return 0;
+    final override = widget.remainingSeconds;
+    return override == null
+        ? _entries.fold(
+            pending.elapsedSeconds, (m, e) => math.max(m, e.elapsedSeconds))
+        : math.max(0, pending.totalDurationSeconds - override);
   }
+
+  static String _ranFor(int sec) => '${sec ~/ 60}m ${sec % 60}s';
 
   /// Collect what has been answered so far — mirrors `_collect` in
   /// `post_session_outcomes_sheet.dart`, including the preset's rank (web
   /// parity: `matched?.rank || 0`; free text has no preset, so 0).
-  PostSessionOutcomes _collectOutcomes() {
+  PostSessionOutcomes _collectOutcomes(PendingSessionOutcome entry) {
     final byProtocol = <String, List<QuestionAnswer>>{};
     // A partial session records no outcome (see the stopped-early copy below),
     // but remarks are still worth keeping.
     if (!_stoppedEarly) {
-      for (final section in _sections) {
+      final shown = _sections;
+      for (final section in entry.sheetProtocolQuestions) {
         final answers = <QuestionAnswer>[];
         for (final q in section.questions) {
-          final k = _key(section.protocolName, q.text);
-          final answer = q.answers.isNotEmpty
-              ? (_selected[k] ?? '')
-              : (_freeText[k]?.text.trim() ?? '');
+          final answer = _answerFor(section.protocolName, q, shown);
           if (answer.isEmpty) continue;
           answers.add(QuestionAnswer(
             question: q.text,
@@ -203,11 +306,7 @@ class _SessionAfterScreenState extends ConsumerState<SessionAfterScreen> {
     var n = 0;
     for (final section in _sections) {
       for (final q in section.questions) {
-        final k = _key(section.protocolName, q.text);
-        final answered = q.answers.isNotEmpty
-            ? (_selected[k]?.isNotEmpty ?? false)
-            : ((_freeText[k]?.text.trim().isNotEmpty) ?? false);
-        if (!answered) n++;
+        if (_answerAt(section.protocolName, q).isEmpty) n++;
       }
     }
     return n;
@@ -217,11 +316,16 @@ class _SessionAfterScreenState extends ConsumerState<SessionAfterScreen> {
     if (_saving) return;
     setState(() => _saving = true);
     try {
-      final pending = _pending;
-      if (pending != null) {
+      final entries = _entries;
+      if (entries.isNotEmpty) {
+        // Collected first: finalizing drops each entry from the queue.
+        final answers = [
+          for (final e in entries) (id: e.sessionId, got: _collectOutcomes(e)),
+        ];
         _logged = true;
-        _outcomes.clearUnderReview(widget.sessionId);
-        await _outcomes.finalize(widget.sessionId, _collectOutcomes());
+        _ids.forEach(_outcomes.clearUnderReview);
+        await Future.wait(
+            [for (final a in answers) _outcomes.finalize(a.id, a.got)]);
       }
       if (!mounted) return;
       context.go(RoutePaths.home);
@@ -237,11 +341,8 @@ class _SessionAfterScreenState extends ConsumerState<SessionAfterScreen> {
     final stoppedEarly = _stoppedEarly;
     final sections = _sections;
     final showQuestions = !stoppedEarly && sections.isNotEmpty;
-    final subtitle = _sessionSubtitle(pending);
-
-    final title = stoppedEarly
-        ? 'Session stopped'
-        : (showQuestions ? 'Session complete ✓' : 'Session complete');
+    final ran = _elapsedSeconds;
+    final who = _playerLabel(pending);
 
     final totalQuestions = sections.fold<int>(
       0,
@@ -259,56 +360,17 @@ class _SessionAfterScreenState extends ConsumerState<SessionAfterScreen> {
             HwSpace.s4 + MediaQuery.of(context).viewInsets.bottom,
           ),
           children: [
-            HwBackBar(title: title, subtitle: subtitle),
-            if (stoppedEarly)
-              HwCard(
-                child: Column(
-                  children: [
-                    Text('⏹', style: TextStyle(fontSize: 40, color: p.ink)),
-                    const SizedBox(height: HwSpace.s2),
-                    Text(
-                      'Stopped with ${_fmtRemaining(_remainingSeconds)} remaining, '
-                      'logged as stopped early. No outcome or score is recorded for partial sessions.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: HwType.sm,
-                        height: 1.45,
-                        color: p.ink2,
-                      ),
-                    ),
-                  ],
-                ),
-              )
-            else if (!showQuestions)
-              HwCard(
-                child: Column(
-                  children: [
-                    Text('✓', style: TextStyle(fontSize: 44, color: p.good)),
-                    const SizedBox(height: HwSpace.s2),
-                    Text(
-                      'Nice work.',
-                      style: TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.w700,
-                        color: p.ink,
-                      ),
-                    ),
-                    const SizedBox(height: HwSpace.s1),
-                    Text(
-                      pending?.clientId == null
-                          ? 'Guest session logged, tag a player next time to build their history.'
-                          : 'Session logged, capture readiness next time to see the before → after story.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: HwType.sm, color: p.ink2),
-                    ),
-                  ],
-                ),
-              ),
+            const SizedBox(height: 22),
+            _recapCard(p, pending, stoppedEarly, showQuestions, ran),
             if (showQuestions) ...[
               const SizedBox(height: HwSpace.s3),
               Row(
                 children: [
-                  const Expanded(child: HwEyebrow('Session questions')),
+                  Expanded(
+                    child: HwEyebrow(totalQuestions == 1
+                        ? 'One quick check · ${who.split(' ').first}'
+                        : 'Quick check · ${who.split(' ').first}'),
+                  ),
                   Text(
                     '$totalQuestions question${totalQuestions == 1 ? '' : 's'}',
                     style: TextStyle(fontSize: HwType.cap, color: p.ink3),
@@ -320,6 +382,13 @@ class _SessionAfterScreenState extends ConsumerState<SessionAfterScreen> {
                 _protocolSection(p, section),
                 const SizedBox(height: HwSpace.s2),
               ],
+              Text(
+                _unanswered == totalQuestions
+                    ? 'Answers are saved with this session when you tap Done.'
+                    : 'Noted, thanks for the check-in.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 13, color: p.ink3),
+              ),
             ],
             const SizedBox(height: HwSpace.s2),
             const HwEyebrow('Remarks'),
@@ -333,17 +402,168 @@ class _SessionAfterScreenState extends ConsumerState<SessionAfterScreen> {
               ),
             ),
             const SizedBox(height: HwSpace.s3),
-            HwButton(
-              label: stoppedEarly
-                  ? 'Log & done'
-                  : (_unanswered > 0 && _unanswered < totalQuestions
-                      ? 'Save & done ($_unanswered left)'
-                      : 'Save & done'),
+            _RecapDone(
+              label: !stoppedEarly &&
+                      _unanswered > 0 &&
+                      _unanswered < totalQuestions
+                  ? 'Done ($_unanswered left)'
+                  : 'Done',
               busy: _saving,
               onTap: _finish,
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// v7 `.v5r-card`: who and what ran, the badge, the headline and how long it
+  /// ran. No readiness bars or points (F-20).
+  Widget _recapCard(RefPalette p, PendingSessionOutcome? pending,
+      bool stoppedEarly, bool showQuestions, int ran) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    const copper = Color(0xFFB27D5C);
+    const amber = Color(0xFFF59E0B);
+    final tone = stoppedEarly ? amber : copper;
+    final body = TextStyle(fontSize: 13, height: 1.5, color: p.ink2);
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: p.card,
+        borderRadius: BorderRadius.circular(32),
+        border: Border.all(
+            color: const Color.fromRGBO(192, 157, 132, .35), width: 1.5),
+        boxShadow: p.shadow,
+      ),
+      child: Stack(
+        children: [
+          if (!stoppedEarly)
+            const Positioned.fill(child: IgnorePointer(child: _RecapBurst())),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 26, 20, 22),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 34),
+                  child: Text(
+                    _sessionSubtitle(pending),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: .72,
+                      color: p.ink3,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Center(
+                  child: _SpringIn(
+                    child: Container(
+                      width: 80,
+                      height: 80,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: RadialGradient(colors: [
+                          tone.withValues(alpha: .38),
+                          tone.withValues(alpha: .08),
+                        ]),
+                        boxShadow: [
+                          BoxShadow(
+                              color: tone.withValues(alpha: .25),
+                              blurRadius: 30),
+                        ],
+                      ),
+                      child: Icon(
+                        stoppedEarly
+                            ? Icons.stop_rounded
+                            : Icons.check_circle_outline_rounded,
+                        size: stoppedEarly ? 40 : 36,
+                        color: tone,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Text(
+                  stoppedEarly ? 'Stopped early.' : _headline,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: 'Georgia',
+                    fontFamilyFallback: const ['Times New Roman', 'serif'],
+                    fontSize: 32,
+                    height: 1.2,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -.32,
+                    color: dark ? Colors.white : const Color(0xFF3A2E24),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  ran > 0
+                      ? '${_ranFor(ran)} of recovery logged.'
+                      : 'Session logged.',
+                  textAlign: TextAlign.center,
+                  style: body,
+                ),
+                if (stoppedEarly) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    'No outcome is recorded for a session stopped early.',
+                    textAlign: TextAlign.center,
+                    style: body.copyWith(color: p.ink3),
+                  ),
+                ] else ...[
+                  const SizedBox(height: 6),
+                  const Text(
+                    'See you again tomorrow.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: copper),
+                  ),
+                  if (!showQuestions && pending?.clientId == null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      'Guest session logged, tag a player next time to build '
+                      'their history.',
+                      textAlign: TextAlign.center,
+                      style: body.copyWith(color: p.ink3),
+                    ),
+                  ],
+                ],
+              ],
+            ),
+          ),
+          Positioned(
+            top: 6,
+            right: 6,
+            child: Semantics(
+              button: true,
+              container: true,
+              label: 'Close, save the session and return',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _finish,
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: p.card,
+                      border: Border.all(color: p.cardline),
+                    ),
+                    child: Icon(Icons.close_rounded, size: 16, color: p.ink2),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -395,18 +615,93 @@ class _SessionAfterScreenState extends ConsumerState<SessionAfterScreen> {
               ),
             ),
             const SizedBox(height: HwSpace.s2),
-            if (section.questions[i].answers.isNotEmpty)
+            if (_isYesNo(section.questions[i]))
+              _yesNo(p, section.protocolName, section.questions[i])
+            else if (section.questions[i].answers.isNotEmpty)
               _answerChips(p, section.protocolName, section.questions[i])
             else
               _field(
                 p,
-                _freeText[
-                    _key(section.protocolName, section.questions[i].text)]!,
+                _controller(
+                    _key(section.protocolName, section.questions[i].text)),
                 hint: 'Enter the client’s response…',
               ),
           ],
         ],
       ),
+    );
+  }
+
+  static bool _isYesNo(ProtocolQuestion q) =>
+      q.answers.length == 2 &&
+      q.answers.map((a) => a.answer.trim().toLowerCase()).toSet().containsAll(
+          const {'yes', 'no'});
+
+  /// v7 `.v5r-yn`: a plain Yes / No question gets the two big buttons, in the
+  /// admin's own order.
+  Widget _yesNo(RefPalette p, String protocolName, ProtocolQuestion q) {
+    final k = _key(protocolName, q.text);
+    const green = Color(0xFF3F8E6E);
+    const slate = Color(0xFF46545E);
+    return Row(
+      children: [
+        for (var i = 0; i < q.answers.length; i++) ...[
+          if (i > 0) const SizedBox(width: 10),
+          Expanded(
+            child: () {
+              final answer = q.answers[i].answer;
+              final yes = answer.trim().toLowerCase() == 'yes';
+              final on = _selected[k] == answer;
+              final fg = on ? Colors.white : (yes ? green : p.ink2);
+              return Semantics(
+                button: true,
+                container: true,
+                selected: on,
+                child: HwPress(
+                  onTap: () => setState(() {
+                    if (on) {
+                      _selected.remove(k);
+                    } else {
+                      _selected[k] = answer;
+                    }
+                  }),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    decoration: BoxDecoration(
+                      color: on
+                          ? (yes ? green : slate)
+                          : (yes ? green.withValues(alpha: .06) : p.chipBg),
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(
+                        width: 2,
+                        color: on
+                            ? (yes ? green : slate)
+                            : (yes ? green.withValues(alpha: .3) : p.cardline),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(yes ? Icons.check_rounded : Icons.close_rounded,
+                            size: 17, color: fg),
+                        const SizedBox(width: 7),
+                        Text(
+                          answer,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: fg,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }(),
+          ),
+        ],
+      ],
     );
   }
 
@@ -489,4 +784,156 @@ class _SessionAfterScreenState extends ConsumerState<SessionAfterScreen> {
       ),
     );
   }
+}
+
+typedef _Section = ({
+  String protocolName,
+  List<ProtocolQuestion> questions
+});
+
+/// v7 `.v5r-done`: the copper Done button.
+class _RecapDone extends StatelessWidget {
+  final String label;
+  final bool busy;
+  final VoidCallback onTap;
+  const _RecapDone({
+    required this.label,
+    required this.busy,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    const ink = Color(0xFF2B1D12);
+    return Semantics(
+      button: true,
+      container: true,
+      child: HwPress(
+        onTap: busy ? () {} : onTap,
+        child: Container(
+          padding: const EdgeInsets.all(15),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(22),
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFFDEB393), Color(0xFFB27D5C)],
+            ),
+            boxShadow: const [
+              BoxShadow(
+                color: Color.fromRGBO(169, 130, 95, .5),
+                blurRadius: 20,
+                spreadRadius: -8,
+                offset: Offset(0, 8),
+              ),
+            ],
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: busy
+                ? const [
+                    SizedBox(
+                      width: 18,
+                      height: 18,
+                      child:
+                          CircularProgressIndicator(strokeWidth: 2, color: ink),
+                    ),
+                  ]
+                : [
+                    Text(
+                      label.toUpperCase(),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1.3,
+                        color: ink,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    const Icon(Icons.arrow_forward_rounded,
+                        size: 16, color: ink),
+                  ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The badge springs in (`v5rBadge`).
+class _SpringIn extends StatelessWidget {
+  final Widget child;
+  const _SpringIn({required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) return child;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 700),
+      curve: const Cubic(.34, 1.56, .64, 1),
+      builder: (context, t, child) => Transform.rotate(
+        angle: -20 * math.pi / 180 * (1 - t),
+        child: Transform.scale(scale: math.max(0, t), child: child),
+      ),
+      child: child,
+    );
+  }
+}
+
+/// The copper sparks behind a finished session's badge (`.v5r-burst`), once.
+class _RecapBurst extends StatelessWidget {
+  const _RecapBurst();
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+      return const SizedBox.shrink();
+    }
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 1100),
+      builder: (context, t, _) => CustomPaint(painter: _BurstPainter(t)),
+    );
+  }
+}
+
+class _BurstPainter extends CustomPainter {
+  final double t;
+  _BurstPainter(this.t);
+
+  static const _colors = [
+    Color(0xFFC69E83),
+    Color(0xFFB27D5C),
+    Color(0xFFE4BE97),
+    Color(0xFFF2CFA0),
+  ];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (t >= 1) return;
+    final c = Offset(size.width / 2, 106);
+    final out = Curves.easeOutCubic.transform(t);
+    final fade = 1 - t;
+    canvas.drawCircle(
+      c,
+      40 + 80 * out,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3
+        ..color = const Color(0xFFC9A788).withValues(alpha: .6 * fade),
+    );
+    for (var i = 0; i < 20; i++) {
+      final a = i / 20 * 2 * math.pi;
+      final d = (90 + (i * 37 % 120)) * out;
+      canvas.drawCircle(
+        c + Offset(math.cos(a), math.sin(a)) * d,
+        3 * (1 - .8 * t),
+        Paint()..color = _colors[i % 4].withValues(alpha: fade),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_BurstPainter old) => old.t != t;
 }

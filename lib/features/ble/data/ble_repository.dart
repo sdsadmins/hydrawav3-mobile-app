@@ -11,6 +11,7 @@ import '../domain/ble_device_model.dart';
 import '../services/ble_connector.dart';
 import '../services/ble_scanner.dart';
 import '../services/ble_treatment_writer.dart';
+import 'unit_names.dart';
 
 final bleRepositoryProvider = Provider<BleRepository>((ref) {
   return BleRepository(
@@ -18,6 +19,7 @@ final bleRepositoryProvider = Provider<BleRepository>((ref) {
     connector: ref.read(bleConnectorProvider),
     writer: ref.read(bleTreatmentWriterProvider),
     db: ref.read(databaseProvider),
+    names: ref.read(unitNameStoreProvider),
   );
 });
 
@@ -26,16 +28,19 @@ class BleRepository {
   final BleConnector _connector;
   final BleTreatmentWriter _writer;
   final AppDatabase _db;
+  final UnitNameStore _names;
 
   BleRepository({
     required BleScanner scanner,
     required BleConnector connector,
     required BleTreatmentWriter writer,
     required AppDatabase db,
+    required UnitNameStore names,
   })  : _scanner = scanner,
         _connector = connector,
         _writer = writer,
-        _db = db;
+        _db = db,
+        _names = names;
 
   // --- Scanning ---
 
@@ -77,6 +82,9 @@ class BleRepository {
 
   Stream<Map<String, int>> get batteryLevels => _connector.batteryLevels;
 
+  /// Signal strength (dBm) of a connected unit, or null.
+  Future<int?> readRssi(String deviceId) => _connector.readRssi(deviceId);
+
   /// Current battery-level snapshot (see [currentConnectionStates]).
   Map<String, int> get currentBatteryLevels => _connector.currentBatteryLevels;
 
@@ -94,13 +102,13 @@ class BleRepository {
 
     final success = await _connector.connect(device);
     if (success && cachePairedDevice) {
-      // Save to paired devices cache
+      // Save to paired devices cache. A renamed unit still broadcasts its old
+      // name until it restarts, so that name must not undo the rename.
+      final name = _names.resolve(device.remoteId.str, device.platformName);
       await _db.upsertPairedDevice(PairedDevicesCompanion(
         id: Value(device.remoteId.str),
         macAddress: Value(device.remoteId.str),
-        name: Value(device.platformName.isNotEmpty
-            ? device.platformName
-            : 'Unknown Device'),
+        name: Value(name.isNotEmpty ? name : 'Unknown Device'),
         autoReconnect: const Value(true),
         lastConnected: Value(DateTime.now()),
       ));
@@ -206,6 +214,11 @@ class BleRepository {
   }
 
   Future<void> renamePairedDevice(String macAddress, String newName) async {
+    await _names.set(
+      macAddress,
+      newName,
+      BluetoothDevice(remoteId: DeviceIdentifier(macAddress)).platformName,
+    );
     await _db.upsertPairedDevice(PairedDevicesCompanion(
       id: Value(macAddress),
       macAddress: Value(macAddress),

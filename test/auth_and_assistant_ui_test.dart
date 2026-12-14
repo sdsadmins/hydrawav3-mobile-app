@@ -182,12 +182,15 @@ void main() {
         home: Scaffold(
           body: SingleChildScrollView(
             padding: const EdgeInsets.all(16),
-            child: AssistantWelcomePanel(
-              university: university,
-              onPrepUser: () => taps.add('prep'),
-              onRecovery: () => taps.add('recovery'),
-              onFindPads: () => taps.add('pads'),
-            ),
+            child: Column(children: [
+              AssistantWelcomePanel(onAsk: taps.add),
+              AssistantDock(
+                university: university,
+                onPrepUser: () => taps.add('prep'),
+                onRecovery: () => taps.add('recovery'),
+                onFindPads: () => taps.add('pads'),
+              ),
+            ]),
           ),
         ),
       ),
@@ -196,63 +199,51 @@ void main() {
     return taps;
   }
 
-  testWidgets('assistant panel: greeting, real numbers, pick up, tiles',
+  testWidgets('assistant opening: greeting, today, questions, dock',
       (tester) async {
     final taps = await pumpPanel(tester, university: false);
-    expect(find.textContaining('Marcus', findRichText: true), findsOneWidget);
-    expect(find.textContaining('2 sessions today', findRichText: true),
-        findsOneWidget);
-    expect(find.textContaining('27.5 credits left', findRichText: true),
-        findsOneWidget);
-    expect(find.text('▶  Start a session'), findsOneWidget);
-    expect(find.text('PICK UP WHERE YOU LEFT OFF'), findsOneWidget);
-    expect(find.text('Malik Carter'), findsOneWidget);
-    expect(find.text('Performance Activation · today'), findsOneWidget);
-    expect(find.text('Jaylen Brooks'), findsNothing);
-    // Clinic: all six tiles; the squad two are placeholders.
-    expect(find.text('Prep the squad'), findsOneWidget);
-    expect(find.text('Game Ready board'), findsOneWidget);
-    expect(find.text('Teams'), findsNWidgets(2));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.textContaining('Marcus'), findsOneWidget);
+    // v7: the greeting stands alone, no stats line and no start button
+    expect(find.text('▶  Start a session'), findsNothing);
+    expect(find.text('TODAY'), findsOneWidget);
+    expect(find.text('1'), findsOneWidget); // Jaylen
+    expect(find.text('client still needs a session'), findsOneWidget);
+    // plenty of credits left, so they are not a fact worth acting on
+    expect(find.textContaining('credits'), findsNothing);
+    expect(find.text('TRY ASKING'), findsOneWidget);
+    await tester.tap(find.text('client still needs a session'));
+    await tester.tap(find.text('How do I use the app?'));
+    expect(taps, ['Who still needs a session today?', 'How do I use the app?']);
+    taps.clear();
+
+    // the dock: the last person, then what the Assistant does
+    expect(find.text('Malik'), findsOneWidget);
+    expect(find.text('Jaylen'), findsNothing);
+    await tester.tap(find.text('Prep a client'));
+    await tester.ensureVisible(find.text('Prep the squad'));
+    await tester.pump();
     await tester.tap(find.text('Prep the squad'));
     await tester.pump();
     expect(find.text('Available on team accounts.'), findsOneWidget);
-    await tester.tap(find.text('Prep a user'));
     await tester.tap(find.text('Recovery'));
+    await tester.ensureVisible(find.text('Find pad placements'));
+    await tester.pump();
     await tester.tap(find.text('Find pad placements'));
     expect(taps, ['prep', 'recovery', 'pads']);
+    expect(find.text('Past sessions'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('assistant panel: university adds the squad tiles',
+  testWidgets('assistant opening on a tablet stays in the reading column',
       (tester) async {
-    await pumpPanel(tester, university: true);
-    expect(find.text('Prep the squad'), findsOneWidget);
-    expect(find.text('Game Ready board'), findsOneWidget);
-    expect(find.text('Teams'), findsNothing);
-    // No players on the roster yet → sessions today, not "0 of 0 prepped".
-    expect(find.textContaining('prepped today', findRichText: true),
-        findsNothing);
-    expect(find.textContaining('sessions today', findRichText: true),
-        findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('assistant panel on a tablet: narrow greeting card, centred '
-      'pick-up rows, tiles two across', (tester) async {
-    await pumpPanel(tester,
-        university: true, size: const Size(834, 1400));
-    final card = tester.getSize(find
+    await pumpPanel(tester, university: true, size: const Size(834, 1400));
+    final q = tester.getSize(find
         .ancestor(
-            of: find.text('▶  Start a session'), matching: find.byType(Container))
-        .last);
-    expect(card.width, lessThanOrEqualTo(420));
-    final row = tester.getSize(find
-        .ancestor(of: find.text('Malik Carter'), matching: find.byType(Material))
+            of: find.text('How do I use the app?'),
+            matching: find.byType(Container))
         .first);
-    expect(row.width, lessThanOrEqualTo(680));
-    final a = tester.getTopLeft(find.text('Prep a user'));
-    final b = tester.getTopLeft(find.text('Prep the squad'));
-    expect(b.dy, a.dy); // same row → two across
+    expect(q.width, lessThanOrEqualTo(680));
     expect(tester.takeException(), isNull);
   });
 }

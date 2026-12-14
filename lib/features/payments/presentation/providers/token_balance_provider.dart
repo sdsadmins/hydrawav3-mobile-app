@@ -3,8 +3,6 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
-import '../../../../core/constants/api_endpoints.dart';
-import '../../../../core/network/dio_client.dart';
 import '../../../../core/storage/secure_storage.dart';
 import '../../../../core/utils/logger.dart';
 import '../../../session/services/sessions_socket.dart';
@@ -74,15 +72,10 @@ final planTokenGrantProvider =
 /// The current plan's max concurrent device limit (backend `deviceLimit`).
 /// `0` means unlimited; `null` means unknown (not loaded / no org). Used to cap
 /// how many devices can be selected/run at once (web parity).
+/// Reads [currentPlanProvider] instead of fetching the same plan again.
 final planDeviceLimitProvider = FutureProvider.autoDispose<int?>((ref) async {
-  final orgId = await ref.read(secureStorageProvider).getSelectedOrgId();
-  if (orgId == null || orgId.isEmpty) return null;
-  try {
-    final plan = await ref.read(paymentRepositoryProvider).getCurrentPlan(orgId);
-    return plan.deviceLimit;
-  } catch (_) {
-    return null;
-  }
+  final plan = await ref.watch(currentPlanProvider.future);
+  return plan?.deviceLimit;
 });
 
 class TokenBalanceNotifier extends StateNotifier<double?> {
@@ -113,11 +106,6 @@ class TokenBalanceNotifier extends StateNotifier<double?> {
     final orgId = _orgId;
     if (orgId == null) return;
     try {
-      // Raw dump so we can see the actual response shape / field names.
-      final dio = _ref.read(nodeDioProvider);
-      final raw = await dio.get(ApiEndpoints.currentPlan(orgId));
-      appLogger.i('TokenBalance: raw current-plan for org=$orgId → ${raw.data}');
-
       final plan = await _ref.read(paymentRepositoryProvider).getCurrentPlan(orgId);
       appLogger.i(
         'TokenBalance: parsed name=${plan.name} status=${plan.status} '

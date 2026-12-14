@@ -19,6 +19,13 @@ class LiveCalmUnit {
   /// The treatment: the Protocol Plus name, or the protocol.
   final String treatment;
   final bool paused;
+
+  /// Whose page the unit sits on: the client's name, or "Guest" (all guests
+  /// share one page). Null when it isn't known here.
+  final String? who;
+
+  /// Tells two clients with the same name apart; [who] is used when null.
+  final String? personKey;
   const LiveCalmUnit({
     required this.unit,
     required this.remaining,
@@ -26,29 +33,39 @@ class LiveCalmUnit {
     required this.stage,
     required this.treatment,
     this.paused = false,
+    this.who,
+    this.personKey,
   });
+
+  LiveCalmUnit withPerson(String? who, String? personKey) => LiveCalmUnit(
+        unit: unit,
+        remaining: remaining,
+        progress: progress,
+        stage: stage,
+        treatment: treatment,
+        paused: paused,
+        who: who,
+        personKey: personKey,
+      );
 }
 
-/// The live screen's **Simple** view (v6 `30-calm`): a calm full-screen lens
-/// for the client — a plain copper ring per unit with the time left, the
-/// stage and the treatment, a slow breath glow, and "Hold to return" (0.9s)
-/// so a resting hand can't leave it. The live screen and its controls keep
-/// running underneath, untouched.
+/// One swipeable page: a person and the units running on them.
+class _CalmPerson {
+  final String? who;
+  final List<LiveCalmUnit> units = [];
+  _CalmPerson(this.who);
+}
+
+/// The live screen's **Simple** view (v6 `30-calm` + v7.3 `LB-records` §4): a
+/// calm full-screen lens for the client — a plain copper ring per unit with the
+/// time left, the stage and the treatment, and a slow breath glow. One page per
+/// person, swiped sideways; guests share a page. "Tap for controls" leaves it.
+/// The live screen and its controls keep running underneath, untouched.
 class LiveCalmView extends StatefulWidget {
   /// Read fresh every second.
   final List<LiveCalmUnit> Function() read;
   final VoidCallback onExit;
-
-  /// Who the session is for — "Guest", or the person and whether they're a
-  /// client or a player. Hidden when unknown here (e.g. a run started on
-  /// another device).
-  final String? who;
-  const LiveCalmView({
-    super.key,
-    required this.read,
-    required this.onExit,
-    this.who,
-  });
+  const LiveCalmView({super.key, required this.read, required this.onExit});
 
   @override
   State<LiveCalmView> createState() => _LiveCalmViewState();
@@ -56,6 +73,8 @@ class LiveCalmView extends StatefulWidget {
 
 class _LiveCalmViewState extends State<LiveCalmView> {
   Timer? _tick;
+  final PageController _pages = PageController();
+  int _page = 0;
 
   @override
   void initState() {
@@ -74,7 +93,16 @@ class _LiveCalmViewState extends State<LiveCalmView> {
   @override
   void dispose() {
     _tick?.cancel();
+    _pages.dispose();
     super.dispose();
+  }
+
+  static List<_CalmPerson> _people(List<LiveCalmUnit> units) {
+    final byKey = <String, _CalmPerson>{};
+    for (final u in units) {
+      (byKey[u.personKey ?? u.who ?? ''] ??= _CalmPerson(u.who)).units.add(u);
+    }
+    return byKey.values.toList();
   }
 
   @override
@@ -83,6 +111,10 @@ class _LiveCalmViewState extends State<LiveCalmView> {
     final tablet = HwTablet.of(context);
     final units = widget.read();
     final n = units.length;
+    final people = _people(units);
+    final page = people.isEmpty ? 0 : _page.clamp(0, people.length - 1);
+    // someone's session ended: don't stay on a page that's gone
+    if (page != _page) _page = page;
     return Material(
       color: Colors.transparent,
       child: DecoratedBox(
@@ -112,28 +144,13 @@ class _LiveCalmViewState extends State<LiveCalmView> {
                   color: Color(0xFFB27D5C),
                 ),
               ),
-              if (widget.who != null) ...[
-                const SizedBox(height: 10),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
-                  child: Text(
-                    widget.who!,
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                      color: dark
-                          ? const Color(0xFFF1EDE7)
-                          : const Color(0xFF2A2320),
-                    ),
-                  ),
-                ),
-              ],
               const SizedBox(height: 4),
               Text(
-                n <= 1 ? 'Session in progress' : '$n sessions in progress',
+                people.length > 1
+                    ? '${people.length} clients · $n sessions'
+                    : n <= 1
+                        ? 'Session in progress'
+                        : '$n sessions in progress',
                 style: TextStyle(
                   fontSize: 13,
                   color:
@@ -141,35 +158,121 @@ class _LiveCalmViewState extends State<LiveCalmView> {
                 ),
               ),
               Expanded(
-                child: Center(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.symmetric(horizontal: 18),
-                    child: Wrap(
-                      alignment: WrapAlignment.center,
-                      spacing: 18,
-                      runSpacing: 26,
-                      children: [
-                        for (final u in units)
-                          _CalmCell(
-                            unit: u,
-                            // every ring says which unit it is
-                            showName: true,
-                            size: n == 1
-                                ? (tablet ? 300.0 : 236.0)
-                                : (tablet ? 220.0 : 150.0),
-                            dark: dark,
-                          ),
-                      ],
-                    ),
+                child: PageView.builder(
+                  controller: _pages,
+                  itemCount: people.length,
+                  onPageChanged: (i) => setState(() => _page = i),
+                  itemBuilder: (context, i) => _CalmPage(
+                    person: people[i],
+                    tablet: tablet,
+                    dark: dark,
                   ),
                 ),
               ),
+              if (people.length > 1)
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    for (var i = 0; i < people.length; i++)
+                      Semantics(
+                        button: true,
+                        container: true,
+                        selected: i == page,
+                        label: people[i].who ?? 'Session',
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => _pages.animateToPage(
+                            i,
+                            duration: const Duration(milliseconds: 300),
+                            curve: Curves.easeOut,
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 14),
+                            child: Container(
+                              width: i == page ? 10 : 8,
+                              height: i == page ? 10 : 8,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: i == page
+                                    ? const Color(0xFFC69E83)
+                                    : (dark
+                                        ? const Color.fromRGBO(
+                                            222, 179, 147, .3)
+                                        : const Color.fromRGBO(
+                                            120, 96, 78, .26)),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               Padding(
                 padding: const EdgeInsets.only(bottom: 22, top: 8),
-                child: _HoldToReturn(onDone: widget.onExit, dark: dark),
+                child: _TapForControls(onTap: widget.onExit, dark: dark),
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One person's page: their name over the rings running on them.
+class _CalmPage extends StatelessWidget {
+  final _CalmPerson person;
+  final bool tablet;
+  final bool dark;
+  const _CalmPage({
+    required this.person,
+    required this.tablet,
+    required this.dark,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final n = person.units.length;
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (person.who != null && person.who!.isNotEmpty) ...[
+              Text(
+                person.who!,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  color:
+                      dark ? const Color(0xFFF1EDE7) : const Color(0xFF2A2320),
+                ),
+              ),
+              const SizedBox(height: 14),
+            ],
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 18,
+              runSpacing: 26,
+              children: [
+                for (final u in person.units)
+                  _CalmCell(
+                    unit: u,
+                    // every ring says which unit it is
+                    showName: true,
+                    size: n == 1
+                        ? (tablet ? 300.0 : 236.0)
+                        : (tablet ? 220.0 : 150.0),
+                    dark: dark,
+                  ),
+              ],
+            ),
+          ],
         ),
       ),
     );
@@ -389,92 +492,41 @@ class _BreathState extends State<_Breath> with SingleTickerProviderStateMixin {
       );
 }
 
-/// "Hold to return": press and hold 0.9s while a copper fill sweeps across;
-/// letting go early cancels. A tap does nothing.
-class _HoldToReturn extends StatefulWidget {
-  final VoidCallback onDone;
+/// Back to the controls: a tap (v7.3), and holding still works.
+class _TapForControls extends StatelessWidget {
+  final VoidCallback onTap;
   final bool dark;
-  const _HoldToReturn({required this.onDone, required this.dark});
-
-  @override
-  State<_HoldToReturn> createState() => _HoldToReturnState();
-}
-
-class _HoldToReturnState extends State<_HoldToReturn>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 900),
-  )..addStatusListener((s) {
-      if (s == AnimationStatus.completed) widget.onDone();
-    });
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
+  const _TapForControls({required this.onTap, required this.dark});
 
   @override
   Widget build(BuildContext context) {
-    final dark = widget.dark;
     return Semantics(
       button: true,
-      label: 'Hold to return to the full view',
-      onTap: widget.onDone,
-      // raw pointer events: the fill starts the instant a finger lands
-      child: Listener(
-        onPointerDown: (_) => _c.forward(from: 0),
-        onPointerUp: (_) {
-          if (_c.status != AnimationStatus.completed) _c.reverse();
-        },
-        onPointerCancel: (_) {
-          if (_c.status != AnimationStatus.completed) _c.reverse();
-        },
-        child: AnimatedBuilder(
-          animation: _c,
-          builder: (context, _) => ClipRRect(
+      container: true,
+      excludeSemantics: true,
+      label: 'Back to the controls',
+      onTap: onTap,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        onLongPress: onTap,
+        child: Container(
+          width: 196,
+          height: 46,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: dark
+                ? const Color.fromRGBO(255, 255, 255, .06)
+                : const Color.fromRGBO(255, 255, 255, .7),
             borderRadius: BorderRadius.circular(999),
-            child: Container(
-              width: 196,
-              height: 46,
-              decoration: BoxDecoration(
-                color: dark
-                    ? const Color.fromRGBO(255, 255, 255, .06)
-                    : const Color.fromRGBO(255, 255, 255, .7),
-                borderRadius: BorderRadius.circular(999),
-                border:
-                    Border.all(color: const Color.fromRGBO(178, 125, 92, .3)),
-              ),
-              child: Stack(
-                children: [
-                  FractionallySizedBox(
-                    widthFactor: _c.value,
-                    heightFactor: 1,
-                    child: const DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [Color(0xFFDEB393), Color(0xFFB27D5C)],
-                        ),
-                      ),
-                    ),
-                  ),
-                  Center(
-                    child: Text(
-                      'Hold to return',
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                        color: _c.value > .5
-                            ? const Color(0xFF2B1D12)
-                            : (dark
-                                ? const Color(0xFFDDCABF)
-                                : const Color(0xFF8A5F42)),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+            border: Border.all(color: const Color.fromRGBO(178, 125, 92, .3)),
+          ),
+          child: Text(
+            'Tap for controls',
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
+              color: dark ? const Color(0xFFDDCABF) : const Color(0xFF8A5F42),
             ),
           ),
         ),

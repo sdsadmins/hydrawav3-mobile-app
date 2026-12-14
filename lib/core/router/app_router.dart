@@ -21,7 +21,7 @@ import '../../features/home/presentation/screens/hub_screen.dart';
 import '../../features/history/presentation/screens/history_list_screen.dart';
 import '../../features/history/presentation/screens/session_detail_screen.dart';
 import '../../features/history/domain/session_history_model.dart';
-import '../../features/protocols/presentation/screens/protocol_detail_screen.dart';
+import '../../features/protocols/presentation/screens/protocol_page.dart';
 import '../../features/protocols/presentation/screens/protocol_list_screen.dart';
 import '../../features/protocols/presentation/screens/protocol_plus_list_screen.dart';
 import '../../features/protocols/domain/protocol_model.dart';
@@ -51,6 +51,7 @@ import '../../features/clients/presentation/screens/client_detail_screen.dart';
 import '../../features/clients/presentation/screens/client_lease_screen.dart';
 import '../../features/client_session/presentation/screens/client_session_screen.dart';
 import 'route_names.dart';
+import '../../features/tour/app_tour.dart' show tourKey;
 import '../../features/auth/presentation/screens/select_organization_page.dart';
 
 final _rootNavigatorKey = GlobalKey<NavigatorState>();
@@ -237,7 +238,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           path: RoutePaths.protocolDetail,
           name: RouteNames.protocolDetail,
           builder: (c, s) =>
-              ProtocolDetailScreen(protocolId: s.pathParameters['id']!)),
+              ProtocolPage(protocolId: s.pathParameters['id']!)),
       GoRoute(
         path: RoutePaths.protocolPlus,
         name: RouteNames.protocolPlus,
@@ -559,6 +560,7 @@ class _AppShell extends ConsumerWidget {
     return Scaffold(
       body: child,
       bottomNavigationBar: Container(
+        key: tourKey('nav.bar'),
         decoration: const BoxDecoration(
           // styles.css:297 — brand navy, hard-coded identical in light and
           // dark, and deliberately opaque (the nav has no blur).
@@ -581,12 +583,14 @@ class _AppShell extends ConsumerWidget {
             child: Row(
               children: [
                 _NavTab(
+                    key: tourKey('nav.0'),
                     asset: HwIcons.home,
                     label: 'Hub',
                     active: idx == 0,
                     onTap: () => context.go(RoutePaths.home)),
                 const SizedBox(width: 4),
                 _NavTab(
+                    key: tourKey('nav.1'),
                     asset: HwIcons.bolt,
                     label: 'Session',
                     active: idx == 1,
@@ -595,19 +599,28 @@ class _AppShell extends ConsumerWidget {
                     badgeCount: activeBackgroundCount,
                     onTap: () => context.go(RoutePaths.devices)),
                 const SizedBox(width: 4),
+                // v7 E1-navmark: the Assistant wears the brand mark, the
+                // copper 3 in its ring, copper whether or not it is selected.
                 _NavTab(
-                    asset: HwIcons.assistant,
+                    key: tourKey('nav.2'),
+                    asset: HwIcons.brandMark,
                     label: 'Assistant',
+                    iconSize: 25,
+                    iconColor: const Color(0xFFE2BE9C),
                     active: idx == 2,
                     onTap: () => context.go(RoutePaths.assistant)),
                 const SizedBox(width: 4),
+                // v7 says Clients; a university org keeps "Users", the same
+                // word its Users screen uses.
                 _NavTab(
+                    key: tourKey('nav.3'),
                     asset: HwIcons.users,
-                    label: 'Users',
+                    label: 'Clients',
                     active: idx == 3,
                     onTap: () => context.go(RoutePaths.users)),
                 const SizedBox(width: 4),
                 _NavTab(
+                    key: tourKey('nav.4'),
                     asset: HwIcons.more,
                     label: 'More',
                     active: idx == 4,
@@ -678,11 +691,19 @@ class _NavTab extends StatelessWidget {
   final int badgeCount;
   final VoidCallback onTap;
 
+  /// The brand mark is a little larger (its ring is hollow) and keeps its
+  /// own colour in both states.
+  final double iconSize;
+  final Color? iconColor;
+
   const _NavTab(
-      {required this.asset,
+      {super.key,
+      required this.asset,
       required this.label,
       required this.active,
       this.badgeCount = 0,
+      this.iconSize = 22,
+      this.iconColor,
       required this.onTap});
 
   @override
@@ -705,7 +726,18 @@ class _NavTab extends StatelessWidget {
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    HwIcon(asset, size: 22, color: color),
+                    // A 22px slot for every tab, so the labels line up; the
+                    // larger mark spills over it evenly.
+                    SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: OverflowBox(
+                        maxWidth: iconSize,
+                        maxHeight: iconSize,
+                        child: HwIcon(asset,
+                            size: iconSize, color: iconColor ?? color),
+                      ),
+                    ),
                     if (badgeCount > 0)
                       Positioned(
                         right: -8,

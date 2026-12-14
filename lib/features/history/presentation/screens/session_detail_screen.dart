@@ -2,10 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../core/utils/extensions.dart' show clockMss;
 import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/hw_tokens.dart';
 import '../../../../core/theme/widgets/hw_primitives.dart';
+import '../../../clients/domain/client_model.dart';
 import '../../../clients/presentation/providers/client_providers.dart';
+import '../../../home/presentation/widgets/hub_modules.dart'
+    show runProtocolOnUnit;
+import '../../../protocols/domain/protocol_model.dart';
+import '../../../session/presentation/providers/busy_devices_provider.dart' show macAddressVariants;
+import '../../../protocols/presentation/providers/protocol_provider.dart';
 import '../../../session_coach/data/coach_plan_store.dart';
 import '../../../devices/domain/device_model.dart';
 import '../../../devices/presentation/providers/wifi_devices_provider.dart';
@@ -71,6 +78,12 @@ class _Detail extends ConsumerWidget {
 
     final first = session.protocols.isEmpty ? null : session.protocols.first;
     final at = session.createdAt?.toLocal();
+    final unitNames = {
+      for (final d in ref.watch(wifiDevicesByOrgProvider).valueOrNull ??
+          const <DeviceInfo>[])
+        if (d.name.trim().isNotEmpty)
+          d.macAddress.trim().toUpperCase(): d.name.trim(),
+    };
 
     return Scaffold(
       backgroundColor: p.bg,
@@ -88,6 +101,13 @@ class _Detail extends ConsumerWidget {
               ),
               const SizedBox(height: HwSpace.s2),
 
+              // v7 LC `addRunAgain`. A Session Coach run has its own "Load in
+              // Session Coach" below, which brings every set back.
+              if (first != null && !session.isSessionCoach) ...[
+                _RunAgain(session: session, protocol: first, clients: clients),
+                const SizedBox(height: HwSpace.s3),
+              ],
+
               // Match the handoff detail layout: key facts first, then the
               // outcome-readiness summary and notes.
               HwCard(
@@ -104,7 +124,7 @@ class _Detail extends ConsumerWidget {
                     const Divider(height: 1),
                     _DetailRow('Duration', _formatDuration(first?.duration)),
                     const Divider(height: 1),
-                    _DetailRow('Device', first?.deviceName ?? '--'),
+                    _DetailRow('Device', historyUnitName(first, unitNames)),
                     const Divider(height: 1),
                     _DetailRow('Music', 'Off'),
                   ],
@@ -116,13 +136,7 @@ class _Detail extends ConsumerWidget {
                 _SessionCoachDetails(
                   run: session.sessionCoach!,
                   protocols: session.protocols,
-                  unitNames: {
-                    for (final d in ref.watch(wifiDevicesByOrgProvider)
-                            .valueOrNull ??
-                        const <DeviceInfo>[])
-                      if (d.name.trim().isNotEmpty)
-                        d.macAddress.trim().toUpperCase(): d.name.trim(),
-                  },
+                  unitNames: unitNames,
                 ),
                 const SizedBox(height: HwSpace.s2),
                 SizedBox(
@@ -167,18 +181,20 @@ class _Detail extends ConsumerWidget {
                 ),
               ],
 
-              if (_answers(session).isNotEmpty) ...[
-                const SizedBox(height: HwSpace.s2),
-                const HwEyebrow('Outcome check'),
-                HwCard(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final qa in _answers(session)) _AnswerRow(qa),
-                    ],
-                  ),
+              const SizedBox(height: HwSpace.s2),
+              const HwEyebrow('Outcome check'),
+              HwCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final qa in _answers(session)) _AnswerRow(qa),
+                    if (_answers(session).isEmpty)
+                      Text('Not answered.',
+                          style:
+                              TextStyle(fontSize: HwType.sm, color: p.ink2)),
+                  ],
                 ),
-              ],
+              ),
 
               if (session.sessionNotes?.isNotEmpty == true) ...[
                 const SizedBox(height: HwSpace.s2),
@@ -216,15 +232,10 @@ class _Detail extends ConsumerWidget {
 
   static String _formatDuration(int? seconds) {
     if (seconds == null || seconds <= 0) return '--';
-    final minutes = (seconds / 60).ceil();
-    return '$minutes min';
+    return clockMss(seconds);
   }
 
-  static String _stamp(DateTime at) {
-    two(int v) => v.toString().padLeft(2, '0');
-    return '${at.year}-${two(at.month)}-${two(at.day)} · '
-        '${two(at.hour)}:${two(at.minute)}';
-  }
+  static String _stamp(DateTime at) => '${dayLabel(at)} · ${clockLabel(at)}';
 
   static void _back(BuildContext context) {
     if (context.canPop()) {
@@ -232,6 +243,156 @@ class _Detail extends ConsumerWidget {
     } else {
       context.go(RoutePaths.history);
     }
+  }
+}
+
+/// "Run again for Jaylen" / "Use for another client": puts this session's
+/// protocol on a unit the practitioner picks, for that person.
+class _RunAgain extends ConsumerWidget {
+  final SessionHistoryItem session;
+  final HistoryProtocol protocol;
+  final List<Client> clients;
+  const _RunAgain({
+    required this.session,
+    required this.protocol,
+    required this.clients,
+  });
+
+  static String _first(String name) => name.trim().split(RegExp(r'\s+')).first;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final own = clients.where((c) => c.id == session.clientId).firstOrNull;
+    return Column(
+      children: [
+        HwButton(
+          label: own == null
+              ? 'Run again'
+              : 'Run again for ${_first(own.displayName)}',
+          onTap: () => _run(context, ref, own),
+        ),
+        const SizedBox(height: 10),
+        HwButton(
+          label: 'Use for another client',
+          filled: false,
+          onTap: () async {
+            final who = await showHwSheet<Client>(
+              context: context,
+              builder: (_) => _WhoSheet(
+                protocol: protocol.protocol ?? 'This session',
+                ranFor: own != null
+                    ? _first(own.displayName)
+                    : session.isGuest
+                        ? 'Guest'
+                        : 'this client',
+                clients: [
+                  for (final c in clients)
+                    if (c.id != session.clientId) c
+                ]..sort((a, b) => a.displayName
+                    .toLowerCase()
+                    .compareTo(b.displayName.toLowerCase())),
+              ),
+            );
+            if (who != null && context.mounted) await _run(context, ref, who);
+          },
+        ),
+      ],
+    );
+  }
+
+  Future<void> _run(BuildContext context, WidgetRef ref, Client? who) async {
+    final messenger = ScaffoldMessenger.of(context);
+    List<Protocol> all;
+    try {
+      all = await ref.read(protocolListProvider.future);
+    } catch (_) {
+      messenger.showSnackBar(const SnackBar(
+          content: Text('Couldn\u2019t load protocols. Try again.')));
+      return;
+    }
+    if (!context.mounted) return;
+    // By name first: a Protocol Plus run is logged with the id of the first
+    // protocol inside it, so the id alone can point at the wrong one.
+    final name = (protocol.protocol ?? '').trim().toLowerCase();
+    final pr = all
+            .where((x) =>
+                name.isNotEmpty && x.templateName.trim().toLowerCase() == name)
+            .firstOrNull ??
+        all.where((x) => x.id == protocol.protocolId).firstOrNull;
+    if (pr == null) {
+      messenger.showSnackBar(const SnackBar(
+          content: Text('This protocol is not in your library now')));
+      return;
+    }
+    if (pr.active) {
+      ref.read(sessionClientModeProvider.notifier).state =
+          who == null ? ClientMode.guest : ClientMode.client;
+      ref.read(selectedClientProvider.notifier).state = who;
+    }
+    await runProtocolOnUnit(context, ref, pr,
+        forWho: who?.displayName ?? 'Guest');
+  }
+}
+
+/// v7 LC `otherClient`: "Use this setup for who?".
+class _WhoSheet extends StatefulWidget {
+  final String protocol;
+  final String ranFor;
+  final List<Client> clients;
+  const _WhoSheet({
+    required this.protocol,
+    required this.ranFor,
+    required this.clients,
+  });
+
+  @override
+  State<_WhoSheet> createState() => _WhoSheetState();
+}
+
+class _WhoSheetState extends State<_WhoSheet> {
+  String _q = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final p = RefPalette.of(context);
+    final hits = [
+      for (final c in widget.clients)
+        if (c.displayName.toLowerCase().contains(_q)) c
+    ];
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Use this setup for who?',
+            style: TextStyle(
+                fontSize: 18, fontWeight: FontWeight.w700, color: p.ink)),
+        const SizedBox(height: 4),
+        Text('${widget.protocol}, the same way it ran for ${widget.ranFor}.',
+            style: TextStyle(fontSize: 12.5, color: p.ink3)),
+        const SizedBox(height: 12),
+        TextField(
+          onChanged: (v) => setState(() => _q = v.trim().toLowerCase()),
+          style: TextStyle(fontSize: 15, color: p.ink),
+          decoration: const InputDecoration(hintText: 'Find a client'),
+        ),
+        const SizedBox(height: 6),
+        if (hits.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 18),
+            child: Text('No clients found',
+                style: TextStyle(fontSize: HwType.sm, color: p.ink3)),
+          ),
+        for (final (i, c) in hits.indexed) ...[
+          if (i > 0) Divider(height: 1, color: p.divider),
+          HwRow(
+            title: c.displayName,
+            subtitle: (c.sport ?? '').isEmpty ? null : c.sport,
+            onTap: () => Navigator.pop(context, c),
+          ),
+        ],
+        HwSkipLink(label: 'Cancel', onTap: () => Navigator.pop(context)),
+      ],
+    );
   }
 }
 
@@ -461,4 +622,23 @@ class _Status extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The unit's registered name; a stored name that is only a Bluetooth id
+/// reads generically instead.
+String historyUnitName(HistoryProtocol? pr, Map<String, String> names) {
+  if (pr == null) return '--';
+  final stored = (pr.deviceName ?? '').trim();
+  final mac = (pr.macAddress ?? '').trim();
+  for (final key in [mac, stored]) {
+    if (key.isEmpty) continue;
+    for (final v in {key, ...macAddressVariants(key)}) {
+      final name = names[v.toUpperCase()];
+      if (name != null) return name;
+    }
+  }
+  final raw = RegExp(r'^[0-9A-Fa-f]{2}([:-]?[0-9A-Fa-f]{2}){5,}$|'
+      r'^[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}$');
+  if (stored.isNotEmpty && !raw.hasMatch(stored)) return stored;
+  return stored.isEmpty && mac.isEmpty ? '--' : 'Hydrawav3 unit';
 }

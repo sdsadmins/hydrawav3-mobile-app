@@ -31,7 +31,7 @@ class _FakeAuth extends StateNotifier<AuthState> implements AuthNotifier {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
-/// Users tab (v6 `#scr-players`): title, bell, "Add client / athlete" pill,
+/// Users tab (v6 `#scr-players`): title, bell, "Add client" pill,
 /// org chip, segments, search, roster.
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -94,9 +94,9 @@ void main() {
       }
 
       expect(find.text('Clients'), findsWidgets);
-      expect(find.text('Add client / athlete'), findsOneWidget);
-      expect(find.text('3 users · Gulf Coast Tarpons'), findsOneWidget);
-      expect(find.text('AI Reports'), findsOneWidget);
+      expect(find.text('Add client'), findsOneWidget);
+      expect(find.text('3 clients · Gulf Coast Tarpons'), findsOneWidget);
+      expect(find.text('AI Reports'), findsNothing); // hidden, as in v7
       expect(find.text('Search clients'), findsOneWidget);
       expect(find.text('Malik Carter'), findsOneWidget);
       // the lease shows on the row: green when active, amber when pending

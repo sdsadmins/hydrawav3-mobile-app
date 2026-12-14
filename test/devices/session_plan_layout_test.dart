@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hydrawav3/core/theme/widgets/hw_tablet.dart';
 import 'package:hydrawav3/features/advanced_settings/domain/advanced_settings_model.dart';
 import 'package:hydrawav3/features/devices/presentation/screens/device_list_screen.dart';
-import 'package:hydrawav3/features/devices/presentation/widgets/find_pad_placements_card.dart';
+import 'package:hydrawav3/features/devices/presentation/providers/session_plan_provider.dart';
 import 'package:hydrawav3/features/devices/presentation/widgets/session_plan_widgets.dart';
 
 /// Lays out the v6 Session Plan pieces at phone and tablet width. The unit
@@ -45,14 +45,19 @@ void main() {
           inUse: false,
         ),
         debugSessionUnitCard(name: 'Unit 4', isPendingStop: true),
-        const IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(child: FindPadPlacementsCard()),
-              SizedBox(width: 10),
-              Expanded(child: FindPadPlacementsCard()),
-            ],
+        debugSessionUnitCard(
+          name: 'Unit 5',
+          plan: const UnitPadPlan(
+            coachId: 'c1',
+            bodyPartId: 'b1',
+            bodyPartName: 'Lower back',
+            goal: 'Support recovery',
+            option: 0,
+            setId: 's1',
+            setName: 'Set 1',
+            protocolId: 'p1',
+            protocolName: 'Performance Activation',
+            sides: 'Sun right · Moon left',
           ),
         ),
         const PlanSummaryStrip(
@@ -65,18 +70,27 @@ void main() {
       ]),
     );
     expect(find.text('PROTOCOL:'), findsNWidgets(3));
+    expect(find.text('PROTOCOL: · Recommended'), findsOneWidget);
+    expect(find.text('Pads: Lower back · Option 1 · Sun right · Moon left'),
+        findsOneWidget);
+    expect(find.text('Choose pad placement'), findsNWidgets(2));
+    expect(find.text('Edit pad placement'), findsOneWidget);
     expect(find.text('Running — controlled elsewhere'), findsOneWidget);
     expect(find.text('In use'), findsOneWidget);
     expect(find.text('Stop pending'), findsOneWidget);
   });
 
-  testWidgets('the ID pill reveals the unit id', (tester) async {
+  testWidgets('Advanced shows the MAC and asks before disconnecting',
+      (tester) async {
     await pump(tester, const Size(390, 900),
-        debugSessionUnitCard(name: 'Unit 1'));
-    expect(find.text('48:CA:43:B0:02:B1'), findsNothing);
-    await tester.tap(find.text('ID'));
-    await tester.pump(const Duration(milliseconds: 400));
+        debugSessionUnitCard(name: 'Unit 1', showAdvanced: true));
     expect(find.text('48:CA:43:B0:02:B1'), findsOneWidget);
+    await tester.tap(find.text('Disconnect this unit'));
+    await tester.pump();
+    expect(find.text('Disconnect Unit 1?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    expect(find.text('Disconnect this unit'), findsOneWidget);
   });
 
   testWidgets('the Delay stepper steps the start delay within 0-60',

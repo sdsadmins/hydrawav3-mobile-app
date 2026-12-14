@@ -70,10 +70,25 @@ class _HubRevealState extends ConsumerState<HubReveal>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _position?.removeListener(_check);
+    _position?.removeListener(_onScroll);
     _position = Scrollable.maybeOf(context)?.position;
-    _position?.addListener(_check);
+    _position?.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) => _check(first: true));
+  }
+
+  bool _checkQueued = false;
+
+  /// A scroll event fires before the new layout is painted, so measuring
+  /// then reads the old position: a card that stopped just inside the screen
+  /// could stay invisible until the next scroll. Measure after the frame.
+  void _onScroll() {
+    if (_started || _checkQueued) return;
+    _checkQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkQueued = false;
+      _check();
+    });
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   void _check({bool first = false}) {
@@ -84,7 +99,7 @@ class _HubRevealState extends ConsumerState<HubReveal>
     final screen = MediaQuery.sizeOf(context).height;
     if (top > screen * .92) return;
     _started = true;
-    _position?.removeListener(_check);
+    _position?.removeListener(_onScroll);
     final delay = first ? 180 + widget.order * 90 : 0;
     _start = Timer(Duration(milliseconds: delay), () {
       if (mounted) _c.forward();
@@ -94,13 +109,17 @@ class _HubRevealState extends ConsumerState<HubReveal>
   @override
   void dispose() {
     _start?.cancel();
-    _position?.removeListener(_check);
+    _position?.removeListener(_onScroll);
     _c.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    // A rebuild can move this section on screen without any scroll (a size
+    // change in Customize Hub, a tile restored or reordered): look again
+    // once the new layout is in.
+    if (!_started) _onScroll();
     final on = hubMotionOn(context, ref);
     if (!on) {
       return _HubTimeline(

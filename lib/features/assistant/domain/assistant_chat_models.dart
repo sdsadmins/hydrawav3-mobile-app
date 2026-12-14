@@ -44,6 +44,14 @@ class AssistantChatReply {
   /// the backend starts a new one.
   final String? threadId;
 
+  /// The question this turn is waiting on (a safety question among them). The
+  /// server does not always repeat it inside [reply], so it has to be shown.
+  final String followUp;
+
+  /// True when the next message is the answer to a question it just asked.
+  bool get isAsking =>
+      followUp.isNotEmpty || (raw['needs'] ?? '').toString().trim().isNotEmpty;
+
   /// Retrieved passages that backed the answer, when the lane disclosed any.
   final List<AssistantSource> sources;
 
@@ -58,6 +66,7 @@ class AssistantChatReply {
     this.sessionId = '',
     this.slots = const {},
     this.threadId,
+    this.followUp = '',
     this.sources = const [],
     this.raw = const {},
   });
@@ -82,6 +91,7 @@ class AssistantChatReply {
           ? Map<String, dynamic>.from(data['slots'] as Map)
           : const {},
       threadId: threadId.isEmpty ? null : threadId,
+      followUp: (data['followUp'] ?? '').toString().trim(),
       sources: AssistantSource.listFrom(data['sources']),
       raw: data,
     );

@@ -14,6 +14,19 @@ import '../../../session/domain/pending_session_outcome_model.dart';
 import '../../../session/presentation/providers/pending_outcomes_provider.dart';
 import '../../../session/presentation/widgets/post_session_outcomes_sheet.dart';
 
+/// The "Guest" chip's id: sessions run with no client picked.
+const _kGuest = '__guest__';
+
+/// One chip's rows: a client's own list, or Guest's from the full list.
+final _rowsProvider = Provider.autoDispose
+    .family<AsyncValue<List<SessionHistoryItem>>, String>((ref, id) {
+  if (id != _kGuest) return ref.watch(clientHistoryProvider(id));
+  return ref.watch(allSessionsProvider).whenData((all) => [
+        for (final s in all)
+          if (s.isGuest) s
+      ]);
+});
+
 /// Session history — ported from the UI spec's `renderHistory()` (app.js:2656).
 ///
 /// Rows group under day headers, and each carries the outcome-check result
@@ -24,7 +37,11 @@ class HistoryListScreen extends ConsumerStatefulWidget {
   /// already provides that context) and keeps the filter + list.
   final bool embedded;
 
-  const HistoryListScreen({super.key, this.embedded = false});
+  /// Open on Guest's sessions (the Guest row on the Clients tab).
+  final bool guest;
+
+  const HistoryListScreen(
+      {super.key, this.embedded = false, this.guest = false});
 
   @override
   ConsumerState<HistoryListScreen> createState() => _HistoryListScreenState();
@@ -32,7 +49,7 @@ class HistoryListScreen extends ConsumerStatefulWidget {
 
 class _HistoryListScreenState extends ConsumerState<HistoryListScreen> {
   /// Null = the "All" chip; otherwise a client id.
-  String? _clientId;
+  late String? _clientId = widget.guest ? _kGuest : null;
   bool _outcomesSheetOpen = false;
   final _scrollController = ScrollController();
 
@@ -86,7 +103,7 @@ class _HistoryListScreenState extends ConsumerState<HistoryListScreen> {
     // whose sessions hadn't been scrolled into view yet.
     final isAllMode = _clientId == null;
     final clientAsync =
-        isAllMode ? null : ref.watch(clientHistoryProvider(_clientId!));
+        isAllMode ? null : ref.watch(_rowsProvider(_clientId!));
 
     final rows =
         isAllMode ? pageState.items : (clientAsync!.valueOrNull ?? const []);
@@ -125,28 +142,46 @@ class _HistoryListScreenState extends ConsumerState<HistoryListScreen> {
           ),
           const SizedBox(height: HwSpace.s2),
           HwSegmented(
-            labels: const ['Team', 'AI Reports', 'History'],
-            selectedIndex: 2,
+            labels: const ['Clients', 'History'],
+            selectedIndex: 1,
             onSelected: (i) {
               if (i == 0) context.go(RoutePaths.users);
-              if (i == 1) context.push(RoutePaths.aiReports);
             },
           ),
           const SizedBox(height: HwSpace.s3),
+        ],
+        if (filtered.isNotEmpty && widget.embedded) ...[
+          Padding(
+            padding: const EdgeInsets.only(left: 2),
+            child: Text(
+              // While more pages wait below, the total is not known yet.
+              '${filtered.length}${isAllMode && pageState.hasMore ? '+' : ''} '
+              'session${filtered.length == 1 ? '' : 's'} · newest first',
+              style: TextStyle(fontSize: 12.5, color: p.ink3),
+            ),
+          ),
+          const SizedBox(height: 12),
         ],
         if (chipClients.isNotEmpty) ...[
           HwChipRow(
             labels: [
               'All',
+              'Guest',
               // Full name, not just the first word — two clients sharing a
               // first name were indistinguishable in the filter row.
               for (final c in chipClients) c.displayName,
             ],
             selectedIndex: _clientId == null
                 ? 0
-                : chipClients.indexWhere((c) => c.id == _clientId) + 1,
+                : _clientId == _kGuest
+                    ? 1
+                    : chipClients.indexWhere((c) => c.id == _clientId) + 2,
             onSelected: (i) => setState(() {
-              _clientId = i == 0 ? null : chipClients[i - 1].id;
+              _clientId = i == 0
+                  ? null
+                  : i == 1
+                      ? _kGuest
+                      : chipClients[i - 2].id;
             }),
           ),
           const SizedBox(height: HwSpace.s2),
@@ -157,7 +192,9 @@ class _HistoryListScreenState extends ConsumerState<HistoryListScreen> {
             backgroundColor: p.card,
             onRefresh: () => isAllMode
                 ? ref.read(historyPagingProvider.notifier).refresh()
-                : ref.refresh(clientHistoryProvider(_clientId!).future),
+                : _clientId == _kGuest
+                    ? ref.refresh(allSessionsProvider.future)
+                    : ref.refresh(clientHistoryProvider(_clientId!).future),
             child: ListView(
               controller: _scrollController,
               physics: const AlwaysScrollableScrollPhysics(),
@@ -180,7 +217,10 @@ class _HistoryListScreenState extends ConsumerState<HistoryListScreen> {
                         ? ref
                             .read(historyPagingProvider.notifier)
                             .loadFirstPage()
-                        : ref.invalidate(clientHistoryProvider(_clientId!)),
+                        : _clientId == _kGuest
+                            ? ref.invalidate(allSessionsProvider)
+                            : ref.invalidate(
+                                clientHistoryProvider(_clientId!)),
                   )
                 else if (filtered.isEmpty)
                   const _Message(
@@ -229,7 +269,7 @@ class _HistoryListScreenState extends ConsumerState<HistoryListScreen> {
 
     if (widget.embedded) {
       return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
+        padding: const EdgeInsets.symmetric(horizontal: 18),
         child: content,
       );
     }
@@ -298,7 +338,8 @@ class _SessionList extends StatelessWidget {
 
     return HwCard(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      child: Column(children: rows),
+      child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch, children: rows),
     );
   }
 
@@ -308,20 +349,8 @@ class _SessionList extends StatelessWidget {
     return '${l.year}-${l.month}-${l.day}';
   }
 
-  static String _dayLabel(DateTime? at) {
-    if (at == null) return 'Undated';
-    final l = at.toLocal();
-    final now = DateTime.now();
-    if (l.year == now.year && l.month == now.month && l.day == now.day) {
-      return 'Today';
-    }
-    final y = now.subtract(const Duration(days: 1));
-    if (l.year == y.year && l.month == y.month && l.day == y.day) {
-      return 'Yesterday';
-    }
-    return '${l.year}-${l.month.toString().padLeft(2, '0')}-'
-        '${l.day.toString().padLeft(2, '0')}';
-  }
+  static String _dayLabel(DateTime? at) =>
+      at == null ? 'Undated' : dayLabel(at);
 }
 
 class _SessionRow extends StatelessWidget {
@@ -341,55 +370,74 @@ class _SessionRow extends StatelessWidget {
                 .firstOrNull ??
             'Client';
 
-    return HwRow(
-      leading: Container(
-        width: 42,
-        height: 42,
-        decoration: BoxDecoration(
-          color: p.tanSoft,
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Center(
-          child: Text(
-            _initials(name),
-            style: TextStyle(
-              fontSize: HwType.sm,
-              fontWeight: FontWeight.w700,
-              color: p.copperInk,
+    return HwPress(
+      onTap: () => context.push('/history/${session.id}', extra: session),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 13),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: p.card2,
+                shape: BoxShape.circle,
+                border: Border.all(color: p.line, width: 1.5),
+              ),
+              child: Text(
+                _initials(name),
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: p.ink2,
+                ),
+              ),
             ),
-          ),
+            const SizedBox(width: 13),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: p.ink,
+                    ),
+                  ),
+                  const SizedBox(height: 1),
+                  Text(
+                    _label(session),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style:
+                        TextStyle(fontSize: 12.5, height: 1.3, color: p.ink2),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            CheckInPill(session),
+          ],
         ),
       ),
-      title: name,
-      subtitle: _label(session),
-      trailing: _OutcomePill(session),
-      onTap: () => context.push('/history/${session.id}', extra: session),
     );
   }
 
+  /// v7: "Protocol · 2:35 pm" (duration and unit are in the detail).
   static String _label(SessionHistoryItem s) {
     final protocol = s.protocols.isEmpty
         ? 'Session'
         : (s.protocols.first.protocol ?? 'Session');
-    final at = s.createdAt?.toLocal();
-    final time = at == null
-        ? null
-        : '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}';
-    final duration = _formatDuration(s.protocols.firstOrNull?.duration);
-    final device = s.protocols.firstOrNull?.deviceName;
-    final parts = <String>[];
-    if (s.isSessionCoach) parts.add('Session Coach');
-    if (protocol.isNotEmpty) parts.add(protocol);
-    if (time != null) parts.add(time);
-    if (duration != null && duration.isNotEmpty) parts.add(duration);
-    if (device != null && device.isNotEmpty) parts.add(device);
-    return parts.join(' · ');
-  }
-
-  static String? _formatDuration(int? seconds) {
-    if (seconds == null || seconds <= 0) return null;
-    final minutes = (seconds / 60).ceil();
-    return '$minutes min';
+    return [
+      if (s.isSessionCoach) 'Session Coach',
+      if (protocol.isNotEmpty) protocol,
+      if (s.createdAt != null) clockLabel(s.createdAt!),
+    ].join(' · ');
   }
 
   static String _initials(String name) {
@@ -401,44 +449,20 @@ class _SessionRow extends StatelessWidget {
   }
 }
 
-/// The spec's trailing status, in its precedence order (app.js:1338): the
-/// outcome check first, then "—".
-///
-/// The outcome check is the ONLY thing the post-session sheet collects, and it
-/// lands in `protocols[].questionAnswers`.
-class _OutcomePill extends StatelessWidget {
+/// v7's trailing status: "Check-in · yes / no", or a dash when the client was
+/// never asked or skipped it.
+class CheckInPill extends StatelessWidget {
   final SessionHistoryItem session;
-  const _OutcomePill(this.session);
+  const CheckInPill(this.session, {super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final answer = _firstAnswer(session);
-    if (answer != null) {
-      final normalized = answer.toLowerCase();
-      if (normalized == 'yes') {
-        return const HwPill('YES ✓', tone: HwPillTone.good);
-      }
-      if (normalized == 'no') return const HwPill('NO', tone: HwPillTone.low);
-      // Preset sets aren't always yes/no — show what was actually answered
-      // rather than forcing it into a verdict the data doesn't support.
-      return HwPill(
-          answer.length > 14 ? '${answer.substring(0, 13)}…' : answer);
-    }
-
-    return const HwPill('--');
-  }
-
-  /// The first non-empty outcome answer logged on any of the session's
-  /// protocols, or null when the review was skipped.
-  static String? _firstAnswer(SessionHistoryItem s) {
-    for (final p in s.protocols) {
-      for (final qa in p.questionAnswers) {
-        final a = qa.answer.trim();
-        if (a.isNotEmpty) return a;
-      }
-    }
-    return null;
-  }
+  Widget build(BuildContext context) => switch (session.checkIn) {
+        true => const HwPill('Check-in · yes', tone: HwPillTone.good),
+        false => const HwPill('Check-in · no', tone: HwPillTone.low),
+        null => Text('—',
+            style: TextStyle(
+                fontSize: HwType.sm, color: RefPalette.of(context).ink3)),
+      };
 }
 
 // ---------------------------------------------------------------------------

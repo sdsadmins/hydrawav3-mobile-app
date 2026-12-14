@@ -1,11 +1,14 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/services.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
+import '../../../../core/utils/extensions.dart' show clockMss;
 import '../../../../core/router/route_names.dart';
 import '../../../../core/storage/local_db.dart';
 import '../../../../core/theme/hw_tokens.dart';
@@ -18,16 +21,23 @@ import '../../../ble/presentation/providers/ble_connection_provider.dart';
 import '../../../clients/domain/client_model.dart';
 import '../../../clients/presentation/providers/client_providers.dart';
 import '../../../session_coach/data/coach_plan_store.dart';
+import '../../../session_coach/data/session_coach_repository.dart';
+import '../../../session_coach/domain/session_coach_models.dart';
+import '../../../session_coach/presentation/widgets/coach_body_view.dart';
+import '../../../performance_protocols/presentation/providers/performance_catalog_providers.dart'
+    show disciplinesProvider, rolesProvider;
 import '../../../devices/data/device_repository.dart';
+import '../../../devices/presentation/providers/session_plan_provider.dart';
 import '../../../devices/presentation/providers/players_provider.dart'
     show orgSportsProvider;
 import '../../../devices/presentation/screens/device_list_screen.dart'
-    show sessionDefaultsForProtocol;
+    show sessionDefaultsForProtocol, selectedProtocolIdByDeviceProvider;
 import '../../../pad_placement/domain/recovery_engine_models.dart';
 import '../../../protocols/domain/protocol_model.dart';
 import '../../../protocols/presentation/providers/protocol_provider.dart';
 import '../../../session/domain/active_session_model.dart';
 import '../../../payments/presentation/providers/token_balance_provider.dart';
+import '../../../payments/presentation/widgets/plan_locked_sheet.dart';
 import '../../../session/presentation/providers/active_sessions_provider.dart';
 import '../../../session/presentation/providers/busy_devices_provider.dart';
 import '../../../session/presentation/providers/live_sessions_provider.dart';
@@ -38,6 +48,13 @@ import '../../../session/services/protocol_plus_controller.dart'
 import '../providers/hub_prefs_provider.dart';
 import '../providers/hub_stats_provider.dart';
 import 'hub_motion.dart';
+
+part 'assistant_pads.dart';
+part 'hub_pad_placements.dart';
+part 'hub_protocols.dart';
+part 'hub_protocol_sheet.dart';
+part 'hub_gameprep_start.dart';
+part 'session_unit_plan.dart';
 
 // ===========================================================================
 // The v6 Hub widgets — ported from the hydrawav3-app prototype
@@ -136,15 +153,54 @@ class HubModuleMeta {
   const HubModuleMeta(this.label, this.icon);
 }
 
+/// The prototype sets no line-height or letter-spacing on most text (CSS
+/// `normal`: the font's own metrics, no tracking). Material 3's default body
+/// style carries height 1.43 and letter-spacing .25, so every Hub line came
+/// out ~20% taller and wider than v7 and wrapped early. This resets the
+/// inherited style for the Hub and its sheets; a Text that sets its own
+/// height or spacing keeps it.
+class HubTextScope extends StatelessWidget {
+  final Widget child;
+  const HubTextScope({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final base = DefaultTextStyle.of(context).style;
+    return DefaultTextStyle(
+      style: TextStyle(
+        fontFamily: base.fontFamily,
+        fontFamilyFallback: base.fontFamilyFallback,
+        fontSize: base.fontSize,
+        fontWeight: base.fontWeight,
+        color: base.color,
+        decoration: TextDecoration.none,
+      ),
+      child: child,
+    );
+  }
+}
+
+/// [showHwSheet] for the Hub's sheets, with [HubTextScope] applied.
+Future<T?> _hubSheet<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+}) =>
+    showHwSheet<T>(
+      context: context,
+      builder: (c) => HubTextScope(child: builder(c)),
+    );
+
 const Map<HubModule, HubModuleMeta> kHubModuleMeta = {
   HubModule.quick: HubModuleMeta('Quick Start', HwIcons.play),
+  HubModule.pads: HubModuleMeta('Pad Placements', HwIcons.pads),
+  HubModule.protocols: HubModuleMeta('Protocols', HwIcons.book),
   HubModule.recovery: HubModuleMeta('Support Recovery', HwIcons.wave),
   HubModule.athlete:
       HubModuleMeta('Athlete Readiness & Performance', HwIcons.bolt),
   HubModule.gameprep: HubModuleMeta('Game Prep', HwIcons.target),
   HubModule.usage: HubModuleMeta('Usage Statistics', HwIcons.chart),
   HubModule.learn: HubModuleMeta('Learn About Protocols', HwIcons.book),
-  HubModule.lease: HubModuleMeta('Lease a Device', HwIcons.home2),
+  HubModule.lease: HubModuleMeta('Lease a Unit', HwIcons.home2),
 };
 
 const Map<HubSize, String> kHubSizeCaption = {
@@ -164,6 +220,10 @@ class HubModuleView extends StatelessWidget {
     switch (module) {
       case HubModule.quick:
         return HubQuickStart(size);
+      case HubModule.pads:
+        return HubPadPlacements(size);
+      case HubModule.protocols:
+        return HubProtocols(size);
       case HubModule.recovery:
         return HubRecovery(size);
       case HubModule.athlete:
@@ -199,6 +259,10 @@ class _Section extends StatelessWidget {
   /// Optional decoration painted behind the content (the Lease art).
   final Widget? backdrop;
 
+  /// v7 KO `.ko-cdot`: a glowing green dot before the helper ("● 5 of 6
+  /// connected").
+  final bool helperDot;
+
   const _Section({
     this.surface = _Surface.plain,
     required this.title,
@@ -209,6 +273,7 @@ class _Section extends StatelessWidget {
     required this.body,
     this.padding = const EdgeInsets.all(14),
     this.backdrop,
+    this.helperDot = false,
   });
 
   @override
@@ -251,6 +316,7 @@ class _Section extends StatelessWidget {
             helper: helper,
             linkLabel: linkLabel,
             onLink: onLink,
+            helperDot: helperDot,
           ),
           body,
         ],
@@ -296,6 +362,7 @@ class _SectionHeading extends StatelessWidget {
   final String helper;
   final String? linkLabel;
   final VoidCallback? onLink;
+  final bool helperDot;
 
   const _SectionHeading({
     required this.surface,
@@ -304,6 +371,7 @@ class _SectionHeading extends StatelessWidget {
     required this.helper,
     this.linkLabel,
     this.onLink,
+    this.helperDot = false,
   });
 
   @override
@@ -354,7 +422,7 @@ class _SectionHeading extends StatelessWidget {
             : v.warmInk;
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.only(bottom: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -375,6 +443,8 @@ class _SectionHeading extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    // v7 `.v5h-stitle{margin:1px 0 0}`.
+                    const SizedBox(height: 1),
                     HubSlideIn(
                       startMs: 140,
                       child: Text(
@@ -390,8 +460,33 @@ class _SectionHeading extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 3),
-                    Text(
-                      helper,
+                    Text.rich(
+                      TextSpan(children: [
+                        if (helperDot)
+                          WidgetSpan(
+                            alignment: PlaceholderAlignment.middle,
+                            child: Container(
+                              width: 8,
+                              height: 8,
+                              margin: const EdgeInsets.fromLTRB(1, 0, 7, 0),
+                              decoration: BoxDecoration(
+                                color: p.good,
+                                shape: BoxShape.circle,
+                                boxShadow: const [
+                                  BoxShadow(
+                                    color: Color.fromRGBO(63, 185, 122, .18),
+                                    spreadRadius: 3,
+                                  ),
+                                  BoxShadow(
+                                    color: Color.fromRGBO(63, 185, 122, .55),
+                                    blurRadius: 8,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        TextSpan(text: helper),
+                      ]),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -429,7 +524,9 @@ class _SectionHeading extends StatelessWidget {
               ],
             ],
           ),
-          const SizedBox(height: 12),
+          // v7 `.v5h-shead.v5h-in`: 12px padding with the 1.5px rule at its
+          // foot, then a 12px margin (E0-hub).
+          const SizedBox(height: 10.5),
           // Copper-led underline: a solid 44px lead, then a fade. It draws in
           // from the left as the section arrives.
           HubDraw(
@@ -437,6 +534,8 @@ class _SectionHeading extends StatelessWidget {
             child: SizedBox(
               height: 1.5,
               child: Row(
+                // stretch: the childless tail box otherwise lays out 0 high.
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Container(width: 44, color: lead),
                   Expanded(
@@ -504,6 +603,88 @@ class HubSmallLabel extends StatelessWidget {
 }
 
 /// Small size: one compact row with the widget's primary action.
+/// v7 `hubCompact(m)`: the Small size of a module with no small renderer of
+/// its own (Pad Placements, Protocols). The label over the row, then a
+/// pressable card: copper icon, the module name over its helper line (16px
+/// body text, as v7 leaves `.s` unstyled), and a chevron.
+class _CompactRow extends StatelessWidget {
+  final String label;
+  final String icon;
+  final String sub;
+  final VoidCallback onTap;
+
+  const _CompactRow({
+    required this.label,
+    required this.icon,
+    required this.sub,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = RefPalette.of(context);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        HubSmallLabel(label),
+        Semantics(
+          button: true,
+          label: '$label. $sub',
+          excludeSemantics: true,
+          child: HwPress(
+            onTap: onTap,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
+              decoration: BoxDecoration(
+                color: p.card,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: p.cardline),
+                boxShadow: p.shadow,
+              ),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 24,
+                    child: Center(
+                      child: HwIcon(icon,
+                          size: 19, color: dark ? p.copper : p.copperInk),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          label,
+                          style: TextStyle(
+                            fontSize: HwType.base,
+                            fontWeight: FontWeight.w600,
+                            height: 1.2,
+                            color: p.ink,
+                          ),
+                        ),
+                        Text(
+                          sub,
+                          style: TextStyle(
+                              fontSize: 16, height: 1.17, color: p.ink),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  HwIcon(HwIcons.chev, size: 18, color: p.ink3),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _SmallRow extends StatelessWidget {
   final String label;
   final String icon;
@@ -637,6 +818,10 @@ class _PrimaryButton extends StatelessWidget {
   /// The arrow nudges sideways every few seconds (Lease).
   final bool nudge;
 
+  final double fontSize;
+  final double radius;
+  final double playGap;
+
   const _PrimaryButton({
     required this.label,
     required this.onTap,
@@ -646,6 +831,9 @@ class _PrimaryButton extends StatelessWidget {
     this.padding = const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
     this.shimmer = false,
     this.nudge = false,
+    this.fontSize = HwType.base,
+    this.radius = 14,
+    this.playGap = 6,
   });
 
   @override
@@ -657,7 +845,7 @@ class _PrimaryButton extends StatelessWidget {
       padding: padding,
       decoration: BoxDecoration(
         gradient: _V6.sun,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(radius),
         boxShadow: enabled ? _V6.actionShadow : null,
       ),
       child: Row(
@@ -666,15 +854,15 @@ class _PrimaryButton extends StatelessWidget {
         children: [
           if (play) ...[
             const HwIcon(HwIcons.play, size: 14, color: _V6.copperText),
-            const SizedBox(width: 6),
+            SizedBox(width: playGap),
           ],
           Flexible(
             child: Text(
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: HwType.base,
+              style: TextStyle(
+                fontSize: fontSize,
                 fontWeight: FontWeight.w800,
                 color: _V6.copperText,
               ),
@@ -688,7 +876,7 @@ class _PrimaryButton extends StatelessWidget {
       ),
     );
     if (shimmer && enabled) {
-      button = HubShimmer(radius: BorderRadius.circular(14), child: button);
+      button = HubShimmer(radius: BorderRadius.circular(radius), child: button);
     }
     return Opacity(
       opacity: enabled ? 1 : .45,
@@ -723,12 +911,16 @@ class _QuickState {
 }
 
 /// Units ready to run (connected over Bluetooth and not in a session) out of
-/// every paired unit — the Hub's Quick Start count, for the Assistant's
-/// greeting card.
-({int ready, int total}) watchHubUnitsReady(WidgetRef ref) {
+/// every paired unit — the Hub's Quick Start count — and how many are connected
+/// (running ones included), for the Assistant.
+({int ready, int connected, int total}) watchHubUnitsReady(WidgetRef ref) {
   final paired = ref.watch(hubPairedDevicesProvider).valueOrNull ?? const [];
   final q = _watchQuick(ref);
-  return (ready: q.units.where((u) => !u.busy).length, total: paired.length);
+  return (
+    ready: q.units.where((u) => !u.busy).length,
+    connected: q.units.length,
+    total: paired.length,
+  );
 }
 
 _QuickState _watchQuick(WidgetRef ref) {
@@ -758,11 +950,12 @@ _QuickState _watchQuick(WidgetRef ref) {
 
   final free = units.where((u) => !u.busy).map((u) => u.id).toSet();
   final chosen = ref.watch(hubQuickStartUnitsProvider);
-  // Until the practitioner touches the list, arm the first free unit (v4
-  // `v4AutoArm`) so a single-unit start is one tap.
+  // v5 `armAll`: every free connected unit starts armed; once the list is
+  // touched, their choices stand and only newly connected units arm.
+  final seen = ref.watch(hubQuickSeenUnitsProvider);
   final selected = chosen == null
-      ? (free.isEmpty ? <String>{} : {units.firstWhere((u) => !u.busy).id})
-      : chosen.intersection(free);
+      ? free
+      : {...chosen.intersection(free), ...free.difference(seen)};
 
   final protocolId = ref.watch(defaultProtocolIdProvider);
   final protocol = protocolId == null
@@ -775,6 +968,9 @@ _QuickState _watchQuick(WidgetRef ref) {
 void _toggleUnit(WidgetRef ref, _QuickState s, String id) {
   final next = {...s.selected};
   next.contains(id) ? next.remove(id) : next.add(id);
+  ref.read(hubQuickSeenUnitsProvider.notifier).state = {
+    for (final u in s.units) u.id,
+  };
   ref.read(hubQuickStartUnitsProvider.notifier).state = next;
 }
 
@@ -809,8 +1005,8 @@ Future<void> _quickStart(
   if (limit != null && limit > 0) {
     final running = ref.read(liveDeviceCountProvider);
     if (running + ids.length > limit) {
-      say('Your plan allows $limit device(s) at a time ($running already '
-          'running). Stop a device or upgrade your plan to run more.');
+      say('Your plan allows $limit unit(s) at a time ($running already '
+          'running). Stop a unit or upgrade your plan to run more.');
       return;
     }
   }
@@ -838,11 +1034,9 @@ Future<void> _quickStart(
   // Next time the card re-arms from scratch rather than remembering units
   // that are now running.
   ref.read(hubQuickStartUnitsProvider.notifier).state = null;
+  ref.read(hubQuickSeenUnitsProvider.notifier).state = {};
 }
 
-String _startLabel(int n) => n > 1 ? 'Start $n units' : 'Start Now';
-
-int _mins(Protocol p) => (p.totalDurationSeconds / 60).round();
 
 class HubQuickStart extends ConsumerStatefulWidget {
   final HubSize size;
@@ -854,6 +1048,9 @@ class HubQuickStart extends ConsumerStatefulWidget {
 
 class _HubQuickStartState extends ConsumerState<HubQuickStart> {
   bool _showAll = false;
+
+  /// v7 `S.v7qs`: the unit list behind the chevron, closed by default.
+  bool _open = false;
 
   /// True while a launch is in flight — the button reads "Starting…" and
   /// ignores further taps, so one press can't start the units twice.
@@ -877,8 +1074,6 @@ class _HubQuickStartState extends ConsumerState<HubQuickStart> {
   @override
   Widget build(BuildContext context) {
     final s = _watchQuick(ref);
-    final helper =
-        '${s.units.length} connected · ${s.selected.length} selected · Guest';
     final start = s.selected.isEmpty || _starting ? null : () => _start(s);
 
     if (widget.size == HubSize.small) {
@@ -904,16 +1099,19 @@ class _HubQuickStartState extends ConsumerState<HubQuickStart> {
     final protoStrip = _DefaultProtocolStrip(state: s);
 
     if (widget.size == HubSize.medium) {
+      // v5 `quickMedium` under v7's head ("● c of n connected").
       return _Section(
         title: 'Quick Start',
         icon: HwIcons.play,
-        helper: helper,
+        helper: _quickHelper(ref, s),
+        helperDot: s.units.isNotEmpty,
         linkLabel: 'Session Plan',
         onLink: () => context.go(RoutePaths.devices),
         body: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            protoStrip,
+            _DefaultProtocolStrip(state: s, medium: true),
+            const SizedBox(height: 10),
             Row(
               children: [
                 Expanded(
@@ -934,8 +1132,13 @@ class _HubQuickStartState extends ConsumerState<HubQuickStart> {
                   expand: false,
                   play: true,
                   shimmer: true,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                  // `.btn.primary.v5h-mstart`: 11/16, 15px, radius 12.
+                  // (icon, &nbsp; and the flex gap: ~10px to the label)
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 16, vertical: 12.5),
+                  fontSize: 15,
+                  radius: 12,
+                  playGap: 10,
                 ),
               ],
             ),
@@ -944,7 +1147,9 @@ class _HubQuickStartState extends ConsumerState<HubQuickStart> {
       );
     }
 
-    // Large: selected + running units first, then fill to 3 rows.
+    // Large (v7 E0 `quickLarge` + G4 `compact` + J4 + KO): collapsed to the
+    // protocol strip and a welded Start/chevron pair; the chevron opens the
+    // unit list above the strip. Running and selected units sort first.
     var visible = s.units;
     if (!_showAll && visible.length > 3) {
       int rank(_Unit u) => u.busy ? 0 : (s.selected.contains(u.id) ? 1 : 2);
@@ -955,48 +1160,70 @@ class _HubQuickStartState extends ConsumerState<HubQuickStart> {
     return _Section(
       title: 'Quick Start',
       icon: HwIcons.play,
-      helper: helper,
+      helper: _quickHelper(ref, s),
+      helperDot: s.units.isNotEmpty,
       linkLabel: 'Session Plan',
       onLink: () => context.go(RoutePaths.devices),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          protoStrip,
-          if (s.units.isEmpty)
-            const _NoUnits()
-          else
-            for (final (i, u) in visible.indexed)
-              HubCascade(
-                index: i,
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: _UnitRow(
-                    unit: u,
-                    selected: s.selected.contains(u.id),
-                    onTap: u.busy
-                        ? (u.session != null
-                            ? () => openLiveSession(context, ref, u.session!)
-                            : () => context.go(RoutePaths.devices))
-                        : () => _toggleUnit(ref, s, u.id),
+          AnimatedSize(
+            duration: HwMotion.t4,
+            curve: HwMotion.ease,
+            alignment: Alignment.topCenter,
+            child: !_open
+                ? const SizedBox(width: double.infinity)
+                : Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (s.units.isEmpty)
+                          const _NoUnits()
+                        else
+                          for (final (i, u) in visible.indexed)
+                            HubCascade(
+                              index: i,
+                              child: Padding(
+                                padding: const EdgeInsets.only(bottom: 6),
+                                child: _UnitRow(
+                                  unit: u,
+                                  selected: s.selected.contains(u.id),
+                                  onTap: u.busy
+                                      ? (u.session != null
+                                          ? () => openLiveSession(
+                                              context, ref, u.session!)
+                                          : () =>
+                                              context.go(RoutePaths.devices))
+                                      : () => _toggleUnit(ref, s, u.id),
+                                ),
+                              ),
+                            ),
+                        if (s.units.length > 3)
+                          _MoreUnitsButton(
+                            label: _showAll
+                                ? 'Show fewer'
+                                : 'Show all ${s.units.length} units',
+                            onTap: () => setState(() => _showAll = !_showAll),
+                          ),
+                      ],
+                    ),
                   ),
-                ),
-              ),
-          if (s.units.length > 3)
-            _MoreUnitsButton(
-              label:
-                  _showAll ? 'Show fewer' : 'Show all ${s.units.length} units',
-              onTap: () => setState(() => _showAll = !_showAll),
-            ),
-          const SizedBox(height: 10),
-          HubCascade(
-            index: 0,
-            startMs: 600,
-            child: _PrimaryButton(
-              label: _starting ? 'Starting…' : _startLabel(s.selected.length),
-              onTap: start,
-              play: true,
-              shimmer: true,
-            ),
+          ),
+          protoStrip,
+          const SizedBox(height: 8),
+          _QuickGo(
+            label: _starting
+                ? 'Starting…'
+                : s.selected.isEmpty
+                    ? 'Start Now'
+                    : 'Start',
+            onStart: start,
+            open: _open,
+            pickLabel: _open
+                ? 'Hide the unit list'
+                : 'Choose which units to start, ${s.units.isEmpty ? 'No units connected' : '${s.selected.length} of ${s.units.length} units selected'}',
+            onPick: () => setState(() => _open = !_open),
           ),
         ],
       ),
@@ -1004,85 +1231,242 @@ class _HubQuickStartState extends ConsumerState<HubQuickStart> {
   }
 }
 
+/// KO `quickLine`: "● 5 of 6 connected", "· 2 selected" only when that
+/// differs, "No units connected" with no dot.
+String _quickHelper(WidgetRef ref, _QuickState s) {
+  final c = s.units.length;
+  if (c == 0) return 'No units connected';
+  final paired =
+      (ref.watch(hubPairedDevicesProvider).valueOrNull ?? const []).length;
+  final total = paired < c ? c : paired;
+  final sel = s.selected.length;
+  return sel == c
+      ? '$c of $total connected'
+      : '$c of $total connected · $sel selected';
+}
+
+/// v7 `.v7q-go`: Start and the unit-list chevron welded into one copper
+/// bar (radius 13). Disabled, it greys to `--bg2` with ink3 text.
+class _QuickGo extends StatelessWidget {
+  final String label;
+  final VoidCallback? onStart;
+  final bool open;
+  final String pickLabel;
+  final VoidCallback onPick;
+
+  const _QuickGo({
+    required this.label,
+    required this.onStart,
+    required this.open,
+    required this.pickLabel,
+    required this.onPick,
+  });
+
+  static const Color _ink = Color(0xFF20160E);
+
+  @override
+  Widget build(BuildContext context) {
+    final p = RefPalette.of(context);
+    final enabled = onStart != null;
+    final ink = enabled ? _ink : p.ink3;
+
+    Widget startBtn = Container(
+      constraints: const BoxConstraints(minHeight: 44),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      alignment: Alignment.center,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          HwIcon(HwIcons.play, size: 14, color: ink),
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -.15,
+                height: 1.2,
+                color: ink,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    startBtn = Opacity(opacity: enabled ? 1 : .45, child: startBtn);
+    if (enabled) {
+      // The light sweep, four passes only (75-refine).
+      // Square on the right: the sweep runs straight into the chevron seam.
+      startBtn = HubShimmer(
+          radius: const BorderRadius.horizontal(left: Radius.circular(13)),
+          child: startBtn);
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        gradient: enabled ? p.sunGrad : null,
+        color: enabled ? null : p.bg2,
+        borderRadius: BorderRadius.circular(13),
+        boxShadow: enabled
+            ? const [
+                BoxShadow(
+                  color: Color.fromRGBO(168, 123, 92, .28),
+                  blurRadius: 18,
+                  offset: Offset(0, 6),
+                ),
+              ]
+            : null,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: Semantics(
+                button: true,
+                enabled: enabled,
+                child: enabled
+                    ? HwPress(onTap: onStart!, child: startBtn)
+                    : startBtn,
+              ),
+            ),
+            Semantics(
+              button: true,
+              expanded: open,
+              label: pickLabel,
+              excludeSemantics: true,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onPick,
+                child: Container(
+                  width: 46,
+                  decoration: BoxDecoration(
+                    border: Border(
+                      left: BorderSide(
+                        color: enabled
+                            ? const Color.fromRGBO(32, 22, 14, .18)
+                            : p.line,
+                      ),
+                    ),
+                  ),
+                  alignment: Alignment.center,
+                  child: AnimatedRotation(
+                    turns: open ? .5 : 0,
+                    duration: HwMotion.t2,
+                    curve: HwMotion.ease,
+                    child: HwIcon(HwIcons.chev,
+                        size: 18, color: enabled ? _ink : p.ink3),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// v7 `.v4-proto.v7q-proto`: "PROTOCOL · ~9 MIN" over the protocol name,
+/// the protocol drop mark in a copper tile; tap picks the default protocol.
 class _DefaultProtocolStrip extends ConsumerWidget {
   final _QuickState state;
-  const _DefaultProtocolStrip({required this.state});
+
+  /// Medium (v5 `quickMedium`): "DEFAULT PROTOCOL" with the run time set
+  /// straight after it, as v7 renders that strip.
+  final bool medium;
+  const _DefaultProtocolStrip({required this.state, this.medium = false});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = RefPalette.of(context);
-    final v = _V6.of(context);
     final proto = state.protocol;
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: HwPress(
-        onTap: () => showDefaultProtocolSheet(context),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-          decoration: BoxDecoration(
-            color: v.protoBg,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 26,
-                height: 26,
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [Color(0xFFC69E83), Color(0xFFA87B5C)],
+    return HwPress(
+      onTap: () => showDefaultProtocolSheet(context),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        decoration: BoxDecoration(
+          color: p.proActivate,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 26,
+              height: 26,
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFFC69E83), Color(0xFFA87B5C)],
+                ),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Center(
+                child: HwIcon(HwIcons.proto, size: 14, color: _V6.copperText),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // v7 sets the cap in a 14px line box (`<br>`), so it sits
+                  // ~3px down: the strip is 52px, not 49.
+                  const SizedBox(height: 2.5),
+                  Text.rich(
+                    TextSpan(children: [
+                      TextSpan(
+                        text: medium ? 'DEFAULT PROTOCOL' : 'PROTOCOL',
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          letterSpacing: .84,
+                        ),
+                      ),
+                      if (proto != null)
+                        TextSpan(
+                          // v7 `.v7q-proto .dur`: the run time as m:ss.
+                          text: medium
+                              ? _mmss(proto.totalDurationSeconds)
+                              : '  ·  ${_mmss(proto.totalDurationSeconds)}',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            letterSpacing: .3,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                    ]),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: p.ink3,
+                    ),
                   ),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Center(
-                  child: HwIcon(HwIcons.flask, size: 14, color: _V6.copperText),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'DEFAULT PROTOCOL',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: .84,
-                        color: p.ink3,
-                      ),
+                  const SizedBox(height: 1),
+                  Text(
+                    proto?.templateName ??
+                        (state.protocolId == null
+                            ? 'Choose a default protocol'
+                            : 'Loading…'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: medium ? FontWeight.w800 : FontWeight.w700,
+                      height: 1.25,
+                      color: p.ink,
                     ),
-                    const SizedBox(height: 1),
-                    Text(
-                      proto?.templateName ??
-                          (state.protocolId == null
-                              ? 'Choose a default protocol'
-                              : 'Loading…'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
-                        color: p.ink,
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              if (proto != null) ...[
-                const SizedBox(width: 8),
-                Text(
-                  '~${_mins(proto)} min',
-                  style: TextStyle(fontSize: 12.5, color: p.ink2),
-                ),
-              ],
-              const SizedBox(width: 4),
-              HwIcon(HwIcons.chev, size: 16, color: p.ink3),
-            ],
-          ),
+            ),
+            const SizedBox(width: 8),
+            HwIcon(HwIcons.chev, size: 18, color: p.ink3),
+          ],
         ),
       ),
     );
@@ -1101,9 +1485,7 @@ class _UnitRow extends ConsumerWidget {
     final p = RefPalette.of(context);
     final battery = ref.watch(bleBatteryLevelsProvider).valueOrNull?[unit.id];
     final on = selected && !unit.busy;
-    final sub = unit.busy
-        ? 'Running · tap to view'
-        : '${on ? 'Selected' : 'Tap to select'} · Bluetooth';
+    final dark = Theme.of(context).brightness == Brightness.dark;
 
     return HwPress(
       onTap: onTap,
@@ -1111,19 +1493,14 @@ class _UnitRow extends ConsumerWidget {
         duration: HwMotion.t3,
         curve: HwMotion.ease,
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+        // v7: every row wears the 1.5px selected-control border (J8
+        // --line-sel); an armed row warms to the protocol-strip tone.
         decoration: BoxDecoration(
           color: on
-              ? (Theme.of(context).brightness == Brightness.dark
-                  ? const Color.fromRGBO(198, 158, 131, .10)
-                  : const Color(0xFFFBF6F2))
+              ? (dark ? const Color(0xFF2A2521) : const Color(0xFFFBF6F2))
               : p.card,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: on || unit.busy
-                ? const Color.fromRGBO(198, 158, 131, .55)
-                : p.line,
-            width: 1.5,
-          ),
+          border: Border.all(color: p.lineSel, width: 1.5),
         ),
         child: Row(
           children: [
@@ -1143,10 +1520,45 @@ class _UnitRow extends ConsumerWidget {
                       color: p.ink,
                     ),
                   ),
-                  Text(
-                    sub,
-                    style: TextStyle(fontSize: 11.5, color: p.ink3),
-                  ),
+                  if (unit.busy)
+                    Text(
+                      'Running · tap to view',
+                      style: TextStyle(fontSize: 12, color: p.ink2),
+                    )
+                  else
+                    // J4 `.v71conn`: a green CONNECTED block badge.
+                    Container(
+                      margin: const EdgeInsets.only(top: 3),
+                      constraints: const BoxConstraints(minHeight: 22),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      decoration: BoxDecoration(
+                        color: p.live,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              color: p.liveFg.withValues(alpha: .85),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            'CONNECTED',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: .88,
+                              color: p.liveFg,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -1154,19 +1566,94 @@ class _UnitRow extends ConsumerWidget {
             _LocateButton(unit: unit),
             const SizedBox(width: 6),
             if (unit.busy)
-              const HwPill('Live', tone: HwPillTone.good)
-            else if (battery != null)
-              Text(
-                '$battery%',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                  color: battery <= 20 ? p.low : p.ink3,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: p.goodSoft,
+                  borderRadius: BorderRadius.circular(HwRadius.pill),
                 ),
+                child: Text(
+                  'Live',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: p.ltGood,
+                  ),
+                ),
+              )
+            else
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  _SignalBars(deviceId: unit.id),
+                  // The battery stays (v7 shows bars only): small, under them.
+                  if (battery != null) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      '$battery%',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: battery <= 20 ? p.low : p.ink3,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ],
               ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// A connected unit's signal strength (dBm), read now and every 15 s while
+/// its Quick Start row is on screen and the unit is idle.
+final hubUnitRssiProvider =
+    StreamProvider.autoDispose.family<int?, String>((ref, id) async* {
+  final repo = ref.read(bleRepositoryProvider);
+  yield await repo.readRssi(id);
+  await for (final _ in Stream.periodic(const Duration(seconds: 15))) {
+    yield await repo.readRssi(id);
+  }
+});
+
+/// v7 `.v5h-dev` signal: 3 bars (6/8/10 tall). ≥ −58 dBm three green, ≥ −70
+/// two amber, else one red; unlit bars in the hairline colour.
+class _SignalBars extends ConsumerWidget {
+  final String deviceId;
+  const _SignalBars({required this.deviceId});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = RefPalette.of(context);
+    final rssi = ref.watch(hubUnitRssiProvider(deviceId)).valueOrNull;
+    if (rssi == null) return const SizedBox(width: 13, height: 10);
+    final lit = rssi >= -58 ? 3 : (rssi >= -70 ? 2 : 1);
+    final color = lit == 3 ? p.good : (lit == 2 ? p.mid : p.low);
+    final words = lit == 3 ? 'strong' : (lit == 2 ? 'fair' : 'weak');
+    return Semantics(
+      label: 'Signal $words',
+      excludeSemantics: true,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          for (var i = 0; i < 3; i++) ...[
+            if (i > 0) const SizedBox(width: 2),
+            Container(
+              width: 3,
+              height: 6.0 + i * 2,
+              decoration: BoxDecoration(
+                color: i < lit ? color : p.line,
+                borderRadius: BorderRadius.circular(1),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -1342,8 +1829,10 @@ class _LocateButtonState extends ConsumerState<_LocateButton>
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: _locate,
+        // 42px tap box: the row's own content height (name + badge), so the
+        // row stays v7's 61px.
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 44),
+          constraints: const BoxConstraints(minHeight: 42),
           child: Center(
             widthFactor: 1,
             child: AnimatedBuilder(
@@ -1355,7 +1844,7 @@ class _LocateButtonState extends ConsumerState<_LocateButton>
                   decoration: BoxDecoration(
                     color: pinging ? p.tanSoft : p.card2,
                     borderRadius: BorderRadius.circular(HwRadius.pill),
-                    border: Border.all(color: pinging ? p.copper : p.line),
+                    border: Border.all(color: pinging ? p.copper : p.lineCtl),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -1456,7 +1945,9 @@ class _SelectedChip extends StatelessWidget {
             Flexible(
               child: Text.rich(
                 TextSpan(children: [
-                  TextSpan(text: '${_plural(selected, 'unit')} selected '),
+                  TextSpan(text: '${_plural(selected, 'unit')} selected'),
+                  // `.v5h-selchip` gap: 7px before "of n".
+                  const WidgetSpan(child: SizedBox(width: 7)),
                   TextSpan(
                     text: 'of $total',
                     style: TextStyle(
@@ -1526,9 +2017,9 @@ class _MoreUnitsButton extends StatelessWidget {
     return HwPress(
       onTap: onTap,
       child: CustomPaint(
-        painter: _DashedBorderPainter(p.line, 12),
+        painter: _DashedBorderPainter(p.lineCtl, 12),
         child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 10),
+          padding: const EdgeInsets.symmetric(vertical: 8),
           alignment: Alignment.center,
           child: Text(
             label,
@@ -1571,89 +2062,17 @@ class _DashedBorderPainter extends CustomPainter {
   bool shouldRepaint(_DashedBorderPainter old) => old.color != color;
 }
 
-/// Pick the org's Quick Start default protocol (also in More → Session
-/// defaults).
-Future<void> showDefaultProtocolSheet(BuildContext context) {
-  return showHwSheet<void>(
-    context: context,
-    builder: (sheetContext) => Consumer(
-      builder: (ctx, ref, _) {
-        final p = RefPalette.of(ctx);
-        final selected = ref.watch(defaultProtocolIdProvider);
-        final list = ref.watch(protocolListProvider);
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Default protocol',
-              style: TextStyle(
-                fontSize: HwType.lg,
-                fontWeight: FontWeight.w700,
-                color: p.ink,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              'Quick Start runs this on every armed unit.',
-              style: TextStyle(fontSize: HwType.cap, color: p.ink3),
-            ),
-            const SizedBox(height: 10),
-            Flexible(
-              child: list.when(
-                loading: () => const Padding(
-                  padding: EdgeInsets.all(32),
-                  child: Center(child: CircularProgressIndicator()),
-                ),
-                error: (_, __) => Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: Text(
-                    "Couldn't load protocols. Check your connection and try "
-                    'again.',
-                    style: TextStyle(fontSize: HwType.sm, color: p.ink2),
-                  ),
-                ),
-                data: (protocols) {
-                  final usable = protocols.where((x) => x.active).toList();
-                  if (usable.isEmpty) {
-                    return Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Text(
-                        'No protocols available for this organization yet.',
-                        style: TextStyle(fontSize: HwType.sm, color: p.ink2),
-                      ),
-                    );
-                  }
-                  return ListView(
-                    shrinkWrap: true,
-                    children: [
-                      for (final proto in usable)
-                        HwRow(
-                          leading:
-                              HwIcon(HwIcons.flask, size: 18, color: p.ink3),
-                          title: proto.templateName,
-                          titleMaxLines: 2,
-                          subtitle: '~${_mins(proto)} min',
-                          trailing: proto.id == selected
-                              ? const HwPill('Default', tone: HwPillTone.copper)
-                              : null,
-                          onTap: () {
-                            ref
-                                .read(defaultProtocolIdProvider.notifier)
-                                .set(proto.id);
-                            Navigator.pop(sheetContext);
-                          },
-                        ),
-                    ],
-                  );
-                },
-              ),
-            ),
-          ],
-        );
-      },
-    ),
-  );
+/// Pick the org's Quick Start default protocol (v7 Select protocol sheet;
+/// v7 `setDefaultProto`: saves it and says so).
+Future<void> showDefaultProtocolSheet(BuildContext context) async {
+  final container = ProviderScope.containerOf(context, listen: false);
+  final messenger = ScaffoldMessenger.of(context);
+  final picked = await showV7ProtocolSheet(context,
+      currentId: container.read(defaultProtocolIdProvider));
+  if (picked == null) return;
+  container.read(defaultProtocolIdProvider.notifier).set(picked.id);
+  messenger.showSnackBar(
+      SnackBar(content: Text('Default protocol · ${picked.templateName}')));
 }
 
 // ===========================================================================
@@ -1753,7 +2172,7 @@ class HubRecovery extends ConsumerWidget {
   }
 
   void _recoverySheet(BuildContext context, WidgetRef ref) {
-    showHwSheet<void>(
+    _hubSheet<void>(
       context: context,
       builder: (sheetContext) {
         final p = RefPalette.of(sheetContext);
@@ -1970,7 +2389,7 @@ void _athleteGuest(BuildContext context, WidgetRef ref) {
 }
 
 Future<void> _athletePickPlayer(BuildContext context, WidgetRef ref) {
-  return showHwSheet<void>(
+  return _hubSheet<void>(
     context: context,
     builder: (sheetContext) => Consumer(
       builder: (ctx, ref2, _) {
@@ -1981,7 +2400,7 @@ Future<void> _athletePickPlayer(BuildContext context, WidgetRef ref) {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'Select a player',
+              'Select a client',
               style: TextStyle(
                 fontSize: HwType.lg,
                 fontWeight: FontWeight.w700,
@@ -2034,7 +2453,7 @@ Future<void> _athletePickPlayer(BuildContext context, WidgetRef ref) {
                           leading: _AvatarInitials(c.displayName),
                           title: c.displayName,
                           titleMaxLines: 1,
-                          subtitle: c.isPlayer ? 'Player' : 'Client',
+                          subtitle: 'Client',
                           trailing:
                               HwIcon(HwIcons.chev, size: 16, color: p.ink3),
                           onTap: () {
@@ -2098,11 +2517,11 @@ class HubAthlete extends ConsumerWidget {
         label: 'Athlete Readiness & Performance',
         icon: HwIcons.bolt,
         title: 'Readiness & performance',
-        sub: '${_plural(onFile, 'player')} on file',
+        sub: '${_plural(onFile, 'client')} on file',
         actions: [
           _PillAction('Guest',
               primary: true, onTap: () => _athleteGuest(context, ref)),
-          _PillAction('Player', onTap: () => _athletePickPlayer(context, ref)),
+          _PillAction('Client', onTap: () => _athletePickPlayer(context, ref)),
         ],
       );
     }
@@ -2128,7 +2547,7 @@ class HubAthlete extends ConsumerWidget {
                 Expanded(
                   child: _PerfInline(
                     icon: HwIcons.users,
-                    label: 'Select Player',
+                    label: 'Select Client',
                     count: onFile,
                     onTap: () => _athletePickPlayer(context, ref),
                   ),
@@ -2157,7 +2576,7 @@ class HubAthlete extends ConsumerWidget {
                   stepMs: 80,
                   child: _PerfOption(
                     icon: HwIcons.users,
-                    label: 'Select Player',
+                    label: 'Select Client',
                     sub: '$onFile on file',
                     onTap: () => _athletePickPlayer(context, ref),
                   ),
@@ -2306,43 +2725,11 @@ Color _prepTone(bool prepped, bool dark) => prepped
     ? (dark ? const Color(0xFF6FBF98) : const Color(0xFF3F8E6E))
     : (dark ? const Color(0xFFD8B79C) : const Color(0xFFA87B5C));
 
-/// A prep card's height with a one-line status (prototype `.v5g-pc`):
-/// border 4 + padding 26 + avatar row 38 + gap 9 + status + gap 9 + button 30.
-const double _kPrepCardMin = 129;
-
-/// The height every card in [rows] shares — the tallest status decides it
-/// (a long one like "Ready for first session" wraps to two lines).
-double _prepCardHeight(BuildContext context, List<GamePrepRow> rows) {
-  final scaler = MediaQuery.textScalerOf(context);
-  var status = 0.0;
-  for (final r in rows) {
-    final tp = TextPainter(
-      text: TextSpan(
-        text: _prepStatus(r).toUpperCase(),
-        style: const TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w800,
-          letterSpacing: .44,
-          height: 1.2,
-        ),
-      ),
-      maxLines: 2,
-      textDirection: Directionality.of(context),
-      textScaler: scaler,
-    )..layout(maxWidth: 156 - 4 - 26 - 6 - 5); // card − border − pad − dot
-    if (tp.height > status) status = tp.height;
-    tp.dispose();
-  }
-  if (status == 0) status = 13.2;
-  // + a pixel of slack so rounding never squeezes the button
-  return _kPrepCardMin - 13.2 + status + 1;
-}
-
 String _prepStatus(GamePrepRow r) {
   if (r.prepped) {
     // the local clock time it was prepped, short ("Prepped ✓ · 9:40") so it
     // fits the card on one line, as in the prototype
-    return 'Prepped ✓ · ${DateFormat('h:mm').format(r.today!.createdAt!)}';
+    return 'Had a session · ${DateFormat('h:mm a').format(r.today!.createdAt!)}';
   }
   final d = r.daysSince;
   if (d == null) return 'Ready for first session';
@@ -2392,12 +2779,11 @@ class HubGamePrep extends ConsumerWidget {
   final HubSize size;
   const HubGamePrep(this.size, {super.key});
 
-  static const String _helper = 'Who still needs a session before game time';
+  static const String _helper = 'Who has had a session before game time';
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = RefPalette.of(context);
-    final v = _V6.of(context);
     final team = ref.watch(gamePrepTeamProvider);
     final data =
         ref.watch(gamePrepProvider(team)).valueOrNull ?? const GamePrepData();
@@ -2405,8 +2791,9 @@ class HubGamePrep extends ConsumerWidget {
     // Game Prep counts athletes only (`memberType` Player). Clients on file
     // that aren't athletes get their own message instead of "no players".
     final onFile = ref.watch(clientListProvider).valueOrNull?.length ?? 0;
-    final noAthletesTitle =
-        onFile == 0 ? 'No players on the roster yet' : 'No athletes on the roster yet';
+    final noAthletesTitle = onFile == 0
+        ? 'No clients on the roster yet'
+        : 'No athletes on the roster yet';
     final noAthletesSub = onFile == 0
         ? 'Add your team in Users'
         : '${_plural(onFile, 'client')} on file, none added as athletes';
@@ -2417,13 +2804,13 @@ class HubGamePrep extends ConsumerWidget {
         icon: HwIcons.target,
         title: data.total == 0
             ? noAthletesTitle
-            : '${data.prepped.length} of ${data.total} prepped today',
+            : '${data.prepped.length} of ${data.total} have had a session',
         sub: data.total == 0
             ? noAthletesSub
             : _prepMomentum(data.prepped.length, data.total),
         actions: [
           _PillAction(
-            data.total == 0 ? 'Users' : 'Players',
+            data.total == 0 ? 'Users' : 'Clients',
             onTap: () => context.go(RoutePaths.users),
           ),
         ],
@@ -2440,15 +2827,18 @@ class HubGamePrep extends ConsumerWidget {
           children: [
             Text(
               onFile == 0
-                  ? 'No players on the roster yet. Add your team in Users to '
-                      "track who's prepped before game time."
+                  ? 'No one on the roster yet. Add your team in Clients to '
+                      'see who has had a session before game time.'
                   : '${_plural(onFile, 'client')} on file, but none are added '
                       'as athletes yet. Add athletes (sport and position) in '
-                      "Users to track who's prepped before game time.",
-              style: TextStyle(fontSize: HwType.sm, height: 1.5, color: p.ink3),
+                      'Clients to see who has had a session before game time.',
+              // `.km-empty`: 12px ink2, padding 6 2 10.
+              style: TextStyle(fontSize: 12, height: 1.5, color: p.ink2),
             ),
             const SizedBox(height: 10),
-            _PillAction('Open Users',
+            // `.btn.soft.sm`
+            _SoftButton(
+                label: 'Open Clients',
                 onTap: () => context.go(RoutePaths.users)),
           ],
         ),
@@ -2461,72 +2851,76 @@ class HubGamePrep extends ConsumerWidget {
       GamePrepFilter.all => [...data.left, ...data.prepped],
       GamePrepFilter.prep => data.left,
     };
-    final done = data.prepped.length;
-    final pct = done / data.total;
-    final todo = _prepTone(false, v.dark);
-    final cardH = _prepCardHeight(context, list);
+    final had = data.prepped.length;
+    final left = data.left.length;
+    final next = data.left.firstOrNull;
+    final eyebrow = [
+      if (team != null) team,
+      'Game day',
+      DateFormat('EEEE, MMM d').format(DateTime.now()),
+    ].join(' · ').toUpperCase();
 
-    final section = _Section(
+    // v7 KM-gameday: ring + "N of M have had a session", team chips, the
+    // Not yet / Had a session / All segment, then a 2-column tile grid.
+    return _Section(
       title: 'Game Prep',
       icon: HwIcons.target,
       helper: _helper,
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
+              _KmRing(had: had, total: data.total),
+              const SizedBox(width: 12),
               Expanded(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    HwCountUp(
-                      done,
+                    Text(
+                      eyebrow,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 34,
+                        fontSize: 10,
                         fontWeight: FontWeight.w800,
-                        height: 1,
-                        letterSpacing: -1,
-                        color: todo,
+                        letterSpacing: .8,
+                        color: p.ink3,
                       ),
                     ),
-                    const SizedBox(width: 7),
-                    Flexible(
-                      child: Text(
-                        'of ${data.total} prepped today',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: HwType.sm, color: p.ink3),
+                    const SizedBox(height: 2),
+                    Text(
+                      '$had of ${data.total} have had a session',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: p.ink,
                       ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      next == null
+                          ? 'Everyone has had a session today.'
+                          : '$left still to go · up next, '
+                              '${next.client.displayName.split(RegExp(r'\s+')).first}',
+                      style: TextStyle(fontSize: 12, color: p.ink2),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(width: 10),
-              _GameDayButton(
-                on: gameDay,
-                onTap: () {
-                  final n = ref.read(gameDayActiveProvider.notifier);
-                  gameDay ? n.end() : n.activate();
-                },
-              ),
+              if (gameDay) ...[
+                const SizedBox(width: 8),
+                _KmOnButton(
+                  onTap: () => ref.read(gameDayActiveProvider.notifier).end(),
+                ),
+              ],
             ],
           ),
-          const SizedBox(height: 12),
-          _PrepBar(fraction: pct),
-          const SizedBox(height: 8),
-          Text(
-            _prepMomentum(done, data.total),
-            style: TextStyle(
-              fontSize: HwType.cap,
-              fontWeight: FontWeight.w700,
-              color: p.ink2,
-            ),
-          ),
-          const SizedBox(height: 12),
           if (data.teams.length > 1) ...[
+            const SizedBox(height: 12),
             SizedBox(
-              height: 36,
+              height: 32,
               child: ListView(
                 scrollDirection: Axis.horizontal,
                 children: [
@@ -2534,7 +2928,7 @@ class HubGamePrep extends ConsumerWidget {
                     Padding(
                       padding: const EdgeInsets.only(right: 6),
                       child: _TeamChip(
-                        label: t ?? 'All teams',
+                        label: t ?? 'All',
                         on: team == t,
                         onTap: () =>
                             ref.read(gamePrepTeamProvider.notifier).state = t,
@@ -2543,109 +2937,359 @@ class HubGamePrep extends ConsumerWidget {
                 ],
               ),
             ),
-            const SizedBox(height: 10),
           ],
+          // v7.3 LE-teams: one person per free unit, all at once.
+          if (left > 0) _StartNotYetButton(left: data.left),
+          const SizedBox(height: 12),
           _PrepSegment(
             value: filter,
             counts: {
-              GamePrepFilter.prep: data.left.length,
-              GamePrepFilter.done: data.prepped.length,
+              GamePrepFilter.prep: left,
+              GamePrepFilter.done: had,
               GamePrepFilter.all: data.total,
             },
             onChanged: (f) =>
                 ref.read(gamePrepFilterProvider.notifier).state = f,
           ),
-          if (list.isNotEmpty && HwTablet.of(context)) ...[
-            // Tablet: the rail stops hiding what would fit (97-tablet §5).
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 4,
-              runSpacing: 10,
-              children: [
-                for (var i = 0; i < list.length; i++)
-                  HubCascade(
-                    index: i,
-                    startMs: 260,
-                    stepMs: 60,
-                    child: _PrepCard(
-                      row: list[i],
-                      height: cardH,
-                      upNext: i == 0 &&
-                          !list[i].prepped &&
-                          filter != GamePrepFilter.done,
+          const SizedBox(height: 10),
+          if (list.isNotEmpty)
+            LayoutBuilder(builder: (context, box) {
+              final cols = box.maxWidth < 304 ? 1 : 2;
+              final w = (box.maxWidth - 8 * (cols - 1)) / cols;
+              return Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (var i = 0; i < list.length; i++)
+                    SizedBox(
+                      width: w,
+                      child: HubCascade(
+                        index: i,
+                        startMs: 260,
+                        stepMs: 60,
+                        child: _KmTile(
+                          row: list[i],
+                          upNext: identical(list[i], next),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            })
+          else if (filter == GamePrepFilter.prep)
+            _SquadPrepped(team: team)
+          else
+            Padding(
+              // `.km-empty`
+              padding: const EdgeInsets.fromLTRB(2, 6, 2, 10),
+              child: Text(
+                'No one has had a session yet today. Start with whoever is up '
+                'next.',
+                style: TextStyle(fontSize: 12, height: 1.5, color: p.ink2),
+              ),
+            ),
+          // v7.3 KM drops the `.v6gd` "Game day · N activated" lines.
+          // _GameDayLines(data: data, live: gameDay),
+        ],
+      ),
+    );
+  }
+}
+
+/// KM `.km-ring`: 60px progress ring, live-green fill over the ring track,
+/// "{had}" over "of {total}" in the centre.
+class _KmRing extends StatelessWidget {
+  final int had;
+  final int total;
+  const _KmRing({required this.had, required this.total});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = RefPalette.of(context);
+    final f = total == 0 ? 0.0 : had / total;
+    return Semantics(
+      label: '$had of $total have had a session',
+      excludeSemantics: true,
+      child: SizedBox(
+        width: 60,
+        height: 60,
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(begin: 0, end: f),
+          duration: const Duration(milliseconds: 900),
+          curve: const Cubic(.22, .61, .36, 1),
+          builder: (context, t, _) => CustomPaint(
+            painter: _KmRingPainter(t, p.ringTrack, p.live),
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '$had',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      height: 1.05,
+                      color: p.ink,
                     ),
                   ),
-              ],
+                  Text(
+                    'of $total',
+                    style: TextStyle(fontSize: 10, height: 1.1, color: p.ink3),
+                  ),
+                ],
+              ),
             ),
-            const SizedBox(height: 6),
-            Text(
-              filter == GamePrepFilter.done
-                  ? 'Tap a player to see their focus card.'
-                  : 'Longest since a session first. Tap a player for their '
-                      'focus card, or Start to go straight to Session Plan.',
-              style:
-                  TextStyle(fontSize: HwType.cap, height: 1.4, color: p.ink3),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _KmRingPainter extends CustomPainter {
+  final double f;
+  final Color track;
+  final Color fill;
+  _KmRingPainter(this.f, this.track, this.fill);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // r 24, stroke 6 in a 60px box (KM).
+    final c = size.center(Offset.zero);
+    final rect = Rect.fromCircle(center: c, radius: 24);
+    final base = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 6
+      ..color = track;
+    canvas.drawCircle(c, 24, base);
+    if (f <= 0) return;
+    canvas.drawArc(
+      rect,
+      -math.pi / 2,
+      2 * math.pi * f.clamp(0.0, 1.0),
+      false,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 6
+        ..strokeCap = StrokeCap.round
+        ..color = fill,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_KmRingPainter o) =>
+      o.f != f || o.track != track || o.fill != fill;
+}
+
+/// KM "On": the live-green pill that ends game day.
+class _KmOnButton extends StatelessWidget {
+  final VoidCallback onTap;
+  const _KmOnButton({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = RefPalette.of(context);
+    return Semantics(
+      button: true,
+      label: 'Game day is on. Tap to end it.',
+      excludeSemantics: true,
+      child: HwPress(
+        onTap: onTap,
+        child: SizedBox(
+          height: 44,
+          child: Center(
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 32),
+              padding: const EdgeInsets.only(left: 11, right: 12),
+              decoration: BoxDecoration(
+                color: p.liveSoft,
+                borderRadius: BorderRadius.circular(HwRadius.pill),
+                border: Border.all(color: p.live),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration:
+                        BoxDecoration(color: p.live, shape: BoxShape.circle),
+                  ),
+                  const SizedBox(width: 7),
+                  Text(
+                    'On',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: p.liveInk,
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ] else if (list.isNotEmpty) ...[
-            // The row bleeds to the card edges, like the prototype's.
-            Transform.translate(
-              offset: const Offset(-14, 0),
-              child: SizedBox(
-                height: cardH + 32,
-                child: OverflowBox(
-                  alignment: Alignment.centerLeft,
-                  maxWidth: MediaQuery.sizeOf(context).width,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
-                    itemCount: list.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 10),
-                    itemBuilder: (context, i) => HubCascade(
-                      index: i,
-                      startMs: 260,
-                      stepMs: 60,
-                      child: _PrepCard(
-                        row: list[i],
-                        height: cardH,
-                        upNext: i == 0 &&
-                            !list[i].prepped &&
-                            filter != GamePrepFilter.done,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// KM tile sub-line: "Had a session · 10:32 AM", "{pos} · yesterday",
+/// "{pos} · 3 days ago", "No sessions yet", "Earlier today".
+String _kmSub(GamePrepRow r, WidgetRef ref) {
+  if (r.prepped) {
+    final at = r.today?.createdAt;
+    return at == null
+        ? 'Had a session'
+        : 'Had a session · ${DateFormat('h:mm a').format(at.toLocal())}';
+  }
+  final parts = _playerSub(r.client, ref).split(' · ');
+  final pos = parts.last;
+  // The position itself (no sport fallback), for the lines where v7 shows
+  // `p.pos` alone.
+  final posOnly = parts.length > 1 ? parts.last : '';
+  final d = r.daysSince;
+  final when = d == null
+      ? null
+      : d == 0
+          ? 'Earlier today'
+          : d == 1
+              ? 'yesterday'
+              : '$d days ago';
+  // KM `tile()`: no history or earlier today → the position alone when
+  // there is one.
+  if (when == null) return posOnly.isEmpty ? 'No sessions yet' : posOnly;
+  if (d == 0) return posOnly.isEmpty ? when : posOnly;
+  return pos.isEmpty ? when : '$pos · $when';
+}
+
+/// KM `.km-tile`: initials avatar ringed copper (not yet) or green with a
+/// check (had a session), first name, sub-line, Start / Again. The person up
+/// next gets a copper border. Tap opens the athlete focus card.
+class _KmTile extends ConsumerWidget {
+  final GamePrepRow row;
+  final bool upNext;
+  const _KmTile({required this.row, required this.upNext});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = RefPalette.of(context);
+    final (tintBg, tintInk) = _kPrepTints[row.index % _kPrepTints.length];
+    final c = row.client;
+    final ring = row.prepped ? p.live : const Color(0xFFC69E83);
+
+    return HwPress(
+      onTap: () => _showAthleteFocus(context, ref, row),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(10, 10, 10, 11),
+        decoration: BoxDecoration(
+          color: p.card2,
+          borderRadius: BorderRadius.circular(13),
+          border: Border.all(color: upNext ? const Color(0xFFC69E83) : p.line),
+        ),
+        // KM `.km-p` grid: "av go" over "nm nm", 8px gaps.
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: tintBg,
+                        shape: BoxShape.circle,
+                        boxShadow: [
+                          BoxShadow(color: p.card2, spreadRadius: 2),
+                          BoxShadow(color: ring, spreadRadius: 3.5),
+                        ],
+                      ),
+                      child: Center(
+                        child: Text(
+                          _initials(c.displayName),
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: tintInk,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (row.prepped)
+                      Positioned(
+                        right: -4,
+                        bottom: -4,
+                        child: Container(
+                          width: 15,
+                          height: 15,
+                          decoration: BoxDecoration(
+                            color: p.live,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: p.card2, width: 1.5),
+                          ),
+                          child: Center(
+                            child:
+                                HwIcon(HwIcons.check, size: 8, color: p.liveFg),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const Spacer(),
+                Semantics(
+                  button: true,
+                  label: row.prepped
+                      ? 'Start another session for ${c.displayName}'
+                      : 'Start a session for ${c.displayName}',
+                  excludeSemantics: true,
+                  child: HwPress(
+                    onTap: () => _prepStart(context, ref, c),
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 30),
+                      alignment: Alignment.center,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      decoration: BoxDecoration(
+                        color: row.prepped ? null : const Color(0xFFC69E83),
+                        borderRadius: BorderRadius.circular(HwRadius.pill),
+                        border:
+                            row.prepped ? Border.all(color: p.lineCtl) : null,
+                      ),
+                      child: Text(
+                        row.prepped ? 'Again' : 'Start',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: row.prepped ? p.ink2 : _V6.copperText,
+                        ),
                       ),
                     ),
                   ),
                 ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              c.displayName.split(RegExp(r'\s+')).first,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                height: 1.25,
+                color: p.ink,
               ),
             ),
+            const SizedBox(height: 3),
             Text(
-              filter == GamePrepFilter.done
-                  ? 'Tap a player to see their focus card.'
-                  : 'Longest since a session first. Tap a player for their '
-                      'focus card, or Start to go straight to Session Plan.',
-              style:
-                  TextStyle(fontSize: HwType.cap, height: 1.4, color: p.ink3),
+              _kmSub(row, ref),
+              style: TextStyle(fontSize: 11, height: 1.25, color: p.ink3),
             ),
-          ] else if (filter == GamePrepFilter.prep)
-            _SquadPrepped(team: team)
-          else
-            Text(
-              'No one prepped yet today. Start with whoever is up next.',
-              style: TextStyle(fontSize: HwType.sm, height: 1.5, color: p.ink3),
-            ),
-          _GameDayLines(data: data, live: gameDay),
-        ],
+          ],
+        ),
       ),
-    );
-
-    if (!gameDay) return section;
-    // Game day: a copper ring marks the widget that now leads the Hub.
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: const [
-          BoxShadow(color: Color.fromRGBO(198, 158, 131, .55), spreadRadius: 2),
-        ],
-      ),
-      child: section,
     );
   }
 }
@@ -2741,82 +3385,8 @@ class _GameDayButtonState extends ConsumerState<_GameDayButton>
   }
 }
 
-class _PrepBar extends StatelessWidget {
-  final double fraction;
-  const _PrepBar({required this.fraction});
-
-  @override
-  Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final full = fraction >= 1;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(HwRadius.pill),
-      child: Container(
-        height: 7,
-        color: dark ? const Color(0xFF2A2F36) : const Color(0xFFF0E5D6),
-        alignment: Alignment.centerLeft,
-        child: TweenAnimationBuilder<double>(
-          tween: Tween(begin: 0, end: fraction.clamp(0.0, 1.0)),
-          duration: const Duration(milliseconds: 900),
-          curve: const Cubic(.22, .61, .36, 1),
-          builder: (_, v, __) => FractionallySizedBox(
-            widthFactor: v == 0 ? 0.0001 : v,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(HwRadius.pill),
-                gradient: LinearGradient(
-                  colors: full
-                      ? const [Color(0xFF8FCBAE), Color(0xFF3F8E6E)]
-                      : const [
-                          Color(0xFFDDCABF),
-                          Color(0xFFC69E83),
-                          Color(0xFFA87B5C),
-                        ],
-                  stops: full ? null : const [0, .6, 1],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _TeamChip extends StatelessWidget {
-  final String label;
-  final bool on;
-  final VoidCallback onTap;
-  const _TeamChip({required this.label, required this.on, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final p = RefPalette.of(context);
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final onBg = dark ? const Color(0xFFDDCABF) : const Color(0xFF1F2B33);
-    return HwPress(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: on ? onBg : Colors.transparent,
-          borderRadius: BorderRadius.circular(HwRadius.pill),
-          border: Border.all(color: on ? onBg : p.line, width: 1.5),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: HwType.cap,
-            fontWeight: FontWeight.w700,
-            color: on ? (dark ? const Color(0xFF1A1A1A) : _V6.cream) : p.ink2,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// To prep · Prepped · All (v5.1 pill segment: the selected tab is copper).
+/// KM filter segment: "Not yet 4 · Had a session 2 · All 6"; the picked
+/// one lifts onto a card with a copper border.
 class _PrepSegment extends StatelessWidget {
   final GamePrepFilter value;
   final Map<GamePrepFilter, int> counts;
@@ -2829,8 +3399,8 @@ class _PrepSegment extends StatelessWidget {
   });
 
   static const _labels = {
-    GamePrepFilter.prep: 'To prep',
-    GamePrepFilter.done: 'Prepped',
+    GamePrepFilter.prep: 'Not yet',
+    GamePrepFilter.done: 'Had a session',
     GamePrepFilter.all: 'All',
   };
 
@@ -2841,14 +3411,14 @@ class _PrepSegment extends StatelessWidget {
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: p.card2,
-        borderRadius: BorderRadius.circular(HwRadius.pill),
-        border: Border.all(color: p.line),
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
         children: [
           for (final f in GamePrepFilter.values) ...[
-            if (f.index > 0) const SizedBox(width: 3),
+            if (f.index > 0) const SizedBox(width: 4),
             Expanded(
+              flex: f == GamePrepFilter.done ? 5 : 3,
               child: Semantics(
                 selected: f == value,
                 button: true,
@@ -2857,23 +3427,26 @@ class _PrepSegment extends StatelessWidget {
                   onTap: () => onChanged(f),
                   child: AnimatedContainer(
                     duration: HwMotion.t2,
-                    constraints: const BoxConstraints(minHeight: 38),
+                    constraints: const BoxConstraints(minHeight: 34),
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
-                      gradient: f == value ? _V6.sun : null,
-                      borderRadius: BorderRadius.circular(HwRadius.pill),
+                      color: f == value ? p.card : null,
+                      borderRadius: BorderRadius.circular(9),
+                      border: Border.all(
+                        color: f == value
+                            ? const Color(0xFFC69E83)
+                            : Colors.transparent,
+                      ),
                     ),
                     child: Text.rich(
                       TextSpan(children: [
-                        TextSpan(text: '${_labels[f]}  '),
+                        TextSpan(text: '${_labels[f]} '),
                         TextSpan(
                           text: '${counts[f]}',
-                          style: TextStyle(
+                          style: const TextStyle(
                             fontWeight: FontWeight.w800,
-                            color: f == value
-                                ? _V6.copperText.withValues(alpha: .7)
-                                : p.ink2,
-                            fontFeatures: const [FontFeature.tabularFigures()],
+                            fontFeatures: [FontFeature.tabularFigures()],
                           ),
                         ),
                       ]),
@@ -2881,8 +3454,8 @@ class _PrepSegment extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: HwType.cap,
-                        fontWeight: FontWeight.w800,
-                        color: f == value ? _V6.copperText : p.ink3,
+                        fontWeight: FontWeight.w700,
+                        color: f == value ? p.ink : p.ink2,
                       ),
                     ),
                   ),
@@ -2896,245 +3469,37 @@ class _PrepSegment extends StatelessWidget {
   }
 }
 
-class _PrepCard extends ConsumerWidget {
-  final GamePrepRow row;
-  final bool upNext;
-
-  /// The row's shared height — the tallest card's content (see
-  /// [_prepCardHeight]), as the prototype's flex row stretches its cards.
-  final double height;
-  const _PrepCard({
-    required this.row,
-    required this.upNext,
-    this.height = _kPrepCardMin,
-  });
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final p = RefPalette.of(context);
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final (tintBg, tintInk) = _kPrepTints[row.index % _kPrepTints.length];
-    final c = row.client;
-    final sev = _prepTone(row.prepped, dark);
-    final sub = _playerSub(c, ref);
-    final radius = BorderRadius.circular(22);
-
-    final Color bg;
-    final Color border;
-    if (row.prepped) {
-      bg = const Color.fromRGBO(63, 142, 110, .06);
-      border = const Color.fromRGBO(63, 142, 110, .35);
-    } else if (upNext) {
-      bg = dark
-          ? const Color.fromRGBO(192, 157, 132, .1)
-          : const Color(0xFFFBF7F1);
-      border = const Color(0xFFC69E83);
-    } else {
-      bg = dark
-          ? const Color.fromRGBO(192, 157, 132, .1)
-          : const Color(0xFFFBF7F1);
-      border = dark
-          ? const Color.fromRGBO(192, 157, 132, .3)
-          : const Color(0xFFEADFD2);
-    }
-
-    Widget card = HwPress(
-      onTap: () => _showAthleteFocus(context, ref, row),
-      child: Container(
-        width: 156,
-        // Sized to the content like the prototype's `.v5g-pc` (≈129px with a
-        // one-line status); every card in a row shares the tallest one's
-        // height, so Start sits on the same floor across the row.
-        height: height,
-        padding: const EdgeInsets.all(13),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: radius,
-          border: Border.all(color: border, width: 2),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration:
-                      BoxDecoration(color: tintBg, shape: BoxShape.circle),
-                  child: Center(
-                    child: Text(
-                      _initials(c.displayName),
-                      style: TextStyle(
-                        fontSize: HwType.cap,
-                        fontWeight: FontWeight.w800,
-                        color: tintInk,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        c.displayName.split(RegExp(r'\s+')).first,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: HwType.sm,
-                          fontWeight: FontWeight.w800,
-                          color: p.ink,
-                        ),
-                      ),
-                      if (sub.isNotEmpty)
-                        Text(
-                          sub,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 11, color: p.ink3),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 9),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Container(
-                    width: 6,
-                    height: 6,
-                    decoration:
-                        BoxDecoration(color: sev, shape: BoxShape.circle),
-                  ),
-                ),
-                const SizedBox(width: 5),
-                Expanded(
-                  child: Text(
-                    _prepStatus(row).toUpperCase(),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: .44,
-                      height: 1.2,
-                      color: dark ? const Color(0xFFBFC9D2) : p.ink2,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const Spacer(),
-            _PrepGo(
-              again: row.prepped,
-              onTap: () => _prepStart(context, ref, c),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    if (upNext) {
-      card = Stack(
-        clipBehavior: Clip.none,
-        children: [
-          HubPulse(radius: radius, child: card),
-          Positioned(
-            top: -5,
-            right: 16,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                    colors: [Color(0xFFDEB393), Color(0xFFB27D5C)]),
-                borderRadius: BorderRadius.circular(HwRadius.pill),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color.fromRGBO(169, 130, 95, .4),
-                    blurRadius: 6,
-                    offset: Offset(0, 2),
-                  ),
-                ],
-              ),
-              child: const Text(
-                'UP NEXT',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: .88,
-                  color: _V6.copperText,
-                ),
-              ),
-            ),
-          ),
-        ],
-      );
-    } else {
-      // Same footprint as the pulsing card so the row lines up.
-      card = Padding(padding: const EdgeInsets.all(6), child: card);
-    }
-    return card;
-  }
-}
-
-class _PrepGo extends StatelessWidget {
-  final bool again;
+/// KM team chip: 30 tall, hairline border; picked = copper border + text.
+class _TeamChip extends StatelessWidget {
+  final String label;
+  final bool on;
   final VoidCallback onTap;
-  const _PrepGo({required this.again, required this.onTap});
+  const _TeamChip({required this.label, required this.on, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    const green = Color(0xFF3F8E6E);
-    final fg = again ? green : _V6.copperText;
-    return HwPress(
-      onTap: onTap,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 36),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          gradient: again
-              ? null
-              : const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [Color(0xFFDEB393), Color(0xFFB27D5C)],
-                ),
-          borderRadius: BorderRadius.circular(12),
-          border: again
-              ? Border.all(
-                  color: const Color.fromRGBO(63, 142, 110, .35), width: 1.5)
-              : null,
-          boxShadow: again
-              ? null
-              : const [
-                  BoxShadow(
-                    color: Color.fromRGBO(192, 157, 132, .65),
-                    blurRadius: 14,
-                    spreadRadius: -4,
-                  ),
-                ],
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                again ? 'AGAIN' : 'START',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: .66,
-                  color: fg,
-                ),
-              ),
+    final p = RefPalette.of(context);
+    return Semantics(
+      button: true,
+      selected: on,
+      child: HwPress(
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 30),
+          padding: const EdgeInsets.symmetric(horizontal: 11),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(HwRadius.pill),
+            border: Border.all(color: on ? const Color(0xFFC69E83) : p.line),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: HwType.cap,
+              fontWeight: FontWeight.w700,
+              color: on ? p.copperInk : p.ink2,
             ),
-            HwIcon(HwIcons.arrow, size: 14, color: fg),
-          ],
+          ),
         ),
       ),
     );
@@ -3145,44 +3510,31 @@ class _SquadPrepped extends StatelessWidget {
   final String? team;
   const _SquadPrepped({required this.team});
 
+  /// KM `.km-done`: a live-green outlined box, bold line over a small one.
   @override
   Widget build(BuildContext context) {
     final p = RefPalette.of(context);
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: const Color.fromRGBO(63, 142, 110, .08),
-        borderRadius: BorderRadius.circular(16),
+        color: p.liveSoft,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.live),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: const BoxDecoration(
-                color: Color(0xFF3F8E6E), shape: BoxShape.circle),
-            child: const Center(
-              child: HwIcon(HwIcons.check, size: 18, color: Colors.white),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Squad prepped',
-                    style: TextStyle(
-                      fontSize: HwType.sm,
-                      fontWeight: FontWeight.w700,
-                      color: p.ink,
-                    )),
-                Text(
-                  'Everyone${team != null ? ' on this team' : ''} has a '
-                  'completed session today.',
-                  style: TextStyle(fontSize: HwType.cap, color: p.ink3),
-                ),
-              ],
-            ),
+          Text('Everyone has had a session',
+              style: TextStyle(
+                fontSize: HwType.sm,
+                fontWeight: FontWeight.w700,
+                color: p.liveInk,
+              )),
+          const SizedBox(height: 2),
+          Text(
+            'Every client${team != null ? ' on this team' : ''} has '
+            'finished one today.',
+            style: TextStyle(fontSize: 12, color: p.ink2),
           ),
         ],
       ),
@@ -3225,7 +3577,7 @@ Future<void> _showAthleteFocus(
     ].join(' · ');
   }
 
-  return showHwSheet<void>(
+  return _hubSheet<void>(
     context: context,
     builder: (sheetContext) {
       final p = RefPalette.of(sheetContext);
@@ -3418,8 +3770,7 @@ Future<void> _showAthleteFocus(
                         : "$first's readiness across recent days. Higher is "
                             'better. Wellness insight, not a medical '
                             'measurement.',
-                    style:
-                        TextStyle(fontSize: 12, height: 1.4, color: p.ink3),
+                    style: TextStyle(fontSize: 12, height: 1.4, color: p.ink3),
                   ),
                 ],
               ),
@@ -3488,7 +3839,7 @@ Future<void> _showAthleteFocus(
                             : const Color(0xFF8A5F42)),
                     const SizedBox(width: 6),
                     Text(
-                      'Open player profile',
+                      'Open client profile',
                       style: TextStyle(
                         fontSize: HwType.sm,
                         fontWeight: FontWeight.w700,
@@ -3731,7 +4082,8 @@ class _TrendPainter extends CustomPainter {
     if (draw >= 1) {
       canvas.drawCircle(pts.last, 4.5 + 1.2,
           Paint()..color = dark ? const Color(0xFF1C252B) : Colors.white);
-      canvas.drawCircle(pts.last, 4.5, Paint()..color = const Color(0xFFB47A45));
+      canvas.drawCircle(
+          pts.last, 4.5, Paint()..color = const Color(0xFFB47A45));
     }
   }
 
@@ -3758,39 +4110,16 @@ class _Bucket {
   final int? pct;
   final int total;
 
-  /// No check-ins in this period: [pct] is the last score carried forward,
-  /// so the line runs on without claiming a new reading here.
-  final bool carried;
-  const _Bucket(this.label, this.pct, this.total, {this.carried = false});
+  /// v7 plots real readings only; nothing is carried forward.
+  bool get carried => false;
+  const _Bucket(this.label, this.pct, this.total);
 }
 
-/// Periods with no check-ins hold the last known score, so the line runs
-/// across the whole window instead of stopping at gaps. The score before the
-/// window opens seeds it: the latest check-in day before [windowStart].
+/// v7 `graphSVG` plots only periods that had check-ins: the line joins
+/// those points directly, and an empty period gets no point of its own.
 List<_Bucket> _carryForward(
-    List<_Bucket> raw, List<PulseCheck> all, DateTime? windowStart) {
-  int? last;
-  if (windowStart != null) {
-    final before = all.where((c) => _day(c.at).isBefore(windowStart)).toList();
-    if (before.isNotEmpty) {
-      final lastDay =
-          before.map((c) => _day(c.at)).reduce((a, b) => a.isAfter(b) ? a : b);
-      last = scoreOf(before.where((c) => _day(c.at) == lastDay)).pct;
-    }
-  }
-  return [
-    for (final b in raw)
-      if (b.pct != null)
-        () {
-          last = b.pct;
-          return b;
-        }()
-      else if (last != null)
-        _Bucket(b.label, last, 0, carried: true)
-      else
-        b,
-  ];
-}
+        List<_Bucket> raw, List<PulseCheck> all, DateTime? windowStart) =>
+    raw;
 
 /// v5 `series(win)`: 7 daily points, 6 five-day points, or one per month.
 List<_Bucket> _series(List<PulseCheck> all, UsageWindow w) {
@@ -3865,7 +4194,11 @@ class HubUsage extends ConsumerWidget {
         label: 'Usage Statistics',
         icon: HwIcons.chart,
         title:
-            sc.pct != null ? '${sc.pct}% improvement score' : 'No checks yet',
+            // v7.3 LG-polish rewrites "N% improvement" to "N% said they felt
+            // better" everywhere, this line included.
+            sc.pct != null
+                ? '${sc.pct}% said they felt better score'
+                : 'No checks yet',
         sub: '${win.label} · ${_hoursLabel(stats.hoursUsed)} h used',
         actions: [_PillAction('Details', onTap: openHistory)],
       );
@@ -3883,12 +4216,11 @@ class HubUsage extends ConsumerWidget {
           _ScoreBlock(pct: sc.pct, total: sc.total, yes: sc.yes, window: win),
           _WindowChips(all: stats.checks, active: win),
           if (size == HubSize.large) ...[
-            const SizedBox(height: 14),
-            _GraphKey(window: win, hasData: sc.total > 0, above: true),
-            const SizedBox(height: 4),
+            // v7 `.v5h-graphwrap`: the graph sits straight under the chips,
+            // with no title above it or key below it.
+            const SizedBox(height: 6),
             _ScoreGraph(series: _series(stats.checks, win)),
-            if (sc.total > 0) _GraphKey(window: win, hasData: true),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             IntrinsicHeight(
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3905,7 +4237,7 @@ class HubUsage extends ConsumerWidget {
                                 fontSize: 13, fontWeight: FontWeight.w700),
                           ),
                         ])),
-                        label: 'Hours used',
+                        label: 'Credits used',
                         sub: _plural(stats.sessionsTotal, 'completed session'),
                         onTap: openHistory,
                       ),
@@ -4013,75 +4345,12 @@ class _ScoreBlock extends StatelessWidget {
           total == 0
               ? TextSpan(text: 'No checks yet · ${window.caption}')
               : TextSpan(children: [
-                  TextSpan(
-                    text: '$total check${total == 1 ? '' : 's'}',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      color: p.ink2,
-                    ),
-                  ),
+                  TextSpan(text: '$total check${total == 1 ? '' : 's'}'),
                   TextSpan(text: ' · ${window.caption}'),
                 ]),
-          style: TextStyle(fontSize: HwType.cap, height: 1.4, color: p.ink3),
+          style: TextStyle(fontSize: HwType.cap, height: 1.25, color: p.ink3),
         ),
       ],
-    );
-  }
-}
-
-/// Words for the graph: a title above it ("Score by day"), and below it what
-/// a point means and why some days have none.
-class _GraphKey extends StatelessWidget {
-  final UsageWindow window;
-  final bool hasData;
-  final bool above;
-  const _GraphKey({
-    required this.window,
-    required this.hasData,
-    this.above = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final p = RefPalette.of(context);
-    if (above) {
-      return Text(
-        'Score by ${window.bucket}',
-        style: TextStyle(
-          fontSize: HwType.cap,
-          fontWeight: FontWeight.w700,
-          color: p.ink2,
-        ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.only(top: 6),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 3),
-            child: Container(
-              width: 8,
-              height: 8,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: p.card,
-                border: Border.all(color: p.copper, width: 2),
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              'Each dot is the share of that ${window.bucket}\'s check-ins '
-              'that said the session helped. Where there\'s no dot there were '
-              'no check-ins, so the line holds the last score.',
-              style: TextStyle(fontSize: 11, height: 1.4, color: p.ink3),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
@@ -4107,11 +4376,12 @@ class _WindowChips extends ConsumerWidget {
               final on = w == active;
               return HwPress(
                 onTap: () => ref.read(usageWindowProvider.notifier).set(w),
+                // `.v5h-chip`: 24px pill, 4/10 padding, control hairline.
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 32),
+                  constraints: const BoxConstraints(),
                   child: Container(
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     decoration: BoxDecoration(
                       color: on
                           ? (v.dark
@@ -4119,12 +4389,13 @@ class _WindowChips extends ConsumerWidget {
                               : p.tanSoft)
                           : p.card,
                       borderRadius: BorderRadius.circular(HwRadius.pill),
-                      border: Border.all(color: on ? p.copper : p.line),
+                      border: Border.all(color: p.lineCtl),
                     ),
                     child: Text.rich(
                       TextSpan(children: [
                         // compact, as in the prototype: "7D 92%"
-                        TextSpan(text: '${w.label}  '),
+                        TextSpan(text: w.label),
+                        const WidgetSpan(child: SizedBox(width: 5)),
                         TextSpan(
                           text: s.pct != null ? '${s.pct}%' : '—',
                           style: TextStyle(
@@ -4139,7 +4410,10 @@ class _WindowChips extends ConsumerWidget {
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,
-                        color: on ? v.link : p.ink3,
+                        height: 1.2,
+                        color: on
+                            ? (v.dark ? _V6.tan : const Color(0xFF8A5F42))
+                            : p.ink3,
                       ),
                     ),
                   ),
@@ -4217,25 +4491,29 @@ class _ScoreGraphState extends ConsumerState<_ScoreGraph>
     final p = RefPalette.of(context);
     final v = _V6.of(context);
     if (!series.any((b) => b.pct != null)) {
-      return CustomPaint(
-        painter: _DashedBorderPainter(p.line, 12),
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 92),
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          alignment: Alignment.center,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              HwIcon(HwIcons.chart, size: 16, color: p.copper),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  'Scores appear after post-session checks',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: HwType.sm, color: p.ink3),
+      // `.v5h-gempty`: margin 4 4 0.
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
+        child: CustomPaint(
+          painter: _DashedBorderPainter(p.line, 12),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 92),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            alignment: Alignment.center,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                HwIcon(HwIcons.chart, size: 16, color: p.copper),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    'Scores appear after post-session checks',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: HwType.sm, color: p.ink3),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       );
@@ -4534,8 +4812,11 @@ class _StatTile extends StatelessWidget {
           color: p.card2,
           borderRadius: BorderRadius.circular(12),
         ),
+        // `.v4-stat` is a centred column: the shorter tile's text sits in
+        // the middle of the shared height, not pinned to the foot.
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
             DefaultTextStyle.merge(
               style: TextStyle(
@@ -4548,7 +4829,6 @@ class _StatTile extends StatelessWidget {
               ),
               child: big,
             ),
-            const Spacer(),
             const SizedBox(height: 4),
             Text(label,
                 style: TextStyle(fontSize: 11, height: 1.25, color: p.ink2)),
@@ -4655,7 +4935,7 @@ class _HubLearnState extends ConsumerState<HubLearn> {
 
   @override
   Widget build(BuildContext context) {
-    final all = ref.watch(protocolListProvider).valueOrNull ?? const [];
+    final all = ref.watch(hubProtocolListProvider).valueOrNull ?? const [];
     final learn = _learnItems(all, ref.watch(defaultProtocolIdProvider));
     final items = learn.items;
     final byId = {for (final p in all) p.id: p};
@@ -4807,7 +5087,7 @@ class _LearnSlide extends StatelessWidget {
         protocol.isProtocolPlus ? protocol.protocolPlusIds.length : 0;
     final goal = (protocol.goalTagName ?? '').split(' & ').first.trim();
     final meta = [
-      '~${_mins(protocol)} min',
+      clockMss(protocol.totalDurationSeconds),
       if (stepCount > 0) _plural(stepCount, 'step'),
     ].join(' · ');
     final desc = protocol.description.trim();
@@ -5095,7 +5375,7 @@ class HubLease extends ConsumerWidget {
 
     if (size == HubSize.small) {
       return _SmallRow(
-        label: 'Lease a Device',
+        label: 'Lease a Unit',
         icon: HwIcons.home2,
         title: 'Send a unit home',
         sub: status,
@@ -5106,7 +5386,7 @@ class HubLease extends ConsumerWidget {
     if (size == HubSize.medium) {
       return _Section(
         surface: _Surface.lease,
-        title: 'Lease a Device',
+        title: 'Lease a Unit',
         icon: HwIcons.home2,
         helper: 'Keep recovery going between visits',
         linkLabel: 'Leases',
@@ -5168,7 +5448,7 @@ class HubLease extends ConsumerWidget {
 
     return _Section(
       surface: _Surface.lease,
-      title: 'Lease a Device',
+      title: 'Lease a Unit',
       icon: HwIcons.home2,
       helper: 'Keep recovery going between visits',
       linkLabel: 'Leases',
@@ -5316,7 +5596,7 @@ class HubGameReadyCard extends ConsumerWidget {
           const SizedBox(height: HwSpace.s3),
           if (board.remaining.isNotEmpty) ...[
             Text(
-              'Still to prep — tap to set up:',
+              'Still to prep, tap to set up:',
               style: TextStyle(fontSize: HwType.eyebrow, color: p.ink3),
             ),
             const SizedBox(height: HwSpace.s2),
@@ -5335,7 +5615,7 @@ class HubGameReadyCard extends ConsumerWidget {
               board.hasRoster
                   ? 'Everyone on this squad has a performance protocol done '
                       'on their body.'
-                  : 'No players on the roster yet — sessions run today will '
+                  : 'No clients on the roster yet, sessions run today will '
                       'pitch the board for you.',
               style:
                   TextStyle(fontSize: HwType.cap, height: 1.45, color: p.ink2),
@@ -5404,6 +5684,7 @@ class _PlayerCell extends ConsumerWidget {
 /// `.v6gd` (prototype C0-gameday): under the roster, today's game day and
 /// the last one, each with how many of the roster had a session that day.
 /// Shown only once there is a game day to report.
+// ignore: unused_element
 class _GameDayLines extends ConsumerWidget {
   final GamePrepData data;
   final bool live;
