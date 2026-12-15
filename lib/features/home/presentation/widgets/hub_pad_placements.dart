@@ -254,7 +254,9 @@ class _HubPadPlacementsState extends ConsumerState<HubPadPlacements> {
         label: 'Pad Placements',
         icon: HwIcons.pads,
         sub: 'Pick a goal and a body part to see its sets',
-        onTap: () => context.go('${RoutePaths.assistant}?intent=performance'),
+        // v7 `padPlacementAdvisor()` opens with a choice between performance
+        // and recovery. Let the Assistant show that same first step here.
+        onTap: () => context.go('${RoutePaths.assistant}?intent=pads'),
       );
     }
 
@@ -597,7 +599,8 @@ class _PadAssistantButton extends ConsumerWidget {
       excludeSemantics: true,
       child: HwPress(
         scale: .99,
-        onTap: () => context.go('${RoutePaths.assistant}?intent=performance'),
+        // Match v7 `padPlacementAdvisor()`: ask performance or recovery first.
+        onTap: () => context.go('${RoutePaths.assistant}?intent=pads'),
         child: Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(

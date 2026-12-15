@@ -2541,13 +2541,17 @@ class _BrandFooter extends StatelessWidget {
           const SizedBox(height: HwSpace.s3),
           Text(
             'Performance-First. Recovery-Next.',
-            style: TextStyle(fontSize: HwType.eyebrow, color: p.ink2),
+            style: TextStyle(
+              fontSize: HwType.md,
+              fontWeight: FontWeight.w600,
+              color: p.copperInk,
+            ),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: HwSpace.s1),
           Text(
             'Reminding people the body has the power to heal itself.',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: HwType.eyebrow, color: p.ink3),
+            style: TextStyle(fontSize: HwType.md, height: 1.4, color: p.ink2),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: HwSpace.s3),
@@ -2558,17 +2562,18 @@ class _BrandFooter extends StatelessWidget {
             'support readiness, recovery, and mobility; they do not treat, '
             'cure, or diagnose.',
             textAlign: TextAlign.center,
-            style:
-                TextStyle(fontSize: HwType.eyebrow, height: 1.5, color: p.ink3),
+            style: TextStyle(fontSize: HwType.md, height: 1.4, color: p.ink2),
           ),
           const SizedBox(height: HwSpace.s3),
           Text(
-            '${AppConstants.appVersion} · BUILD ${AppConstants.buildNumber}',
+            'Hydrawav3 Pro · version ${AppConstants.appVersion} · '
+            'build ${AppConstants.buildNumber}',
+            textAlign: TextAlign.center,
             style: TextStyle(
-              fontSize: 10,
+              fontSize: HwType.cap,
               fontWeight: FontWeight.w700,
-              letterSpacing: 0.8,
-              color: p.ink3,
+              letterSpacing: 1,
+              color: p.ink2,
             ),
           ),
         ],
