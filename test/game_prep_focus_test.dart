@@ -144,8 +144,7 @@ void main() {
     expect(find.text('Today · 9:40 · said it helped'), findsOneWidget);
     expect(find.text('READINESS · LAST 14 DAYS'), findsOneWidget);
     expect(
-        find.textContaining(
-            oneDay ? "Malik's first check-in" : "Malik's readiness"),
+        find.textContaining('How they felt after recent sessions'),
         findsOneWidget);
     expect(tester.takeException(), isNull);
 

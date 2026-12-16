@@ -10,6 +10,9 @@ final aiReportRemoteSourceProvider = Provider<AiReportRemoteSource>((ref) {
   return AiReportRemoteSource(ref.read(nodeDioProvider));
 });
 
+/// Reports are disabled in this release while the feature is reviewed.
+const aiReportsEnabled = false;
+
 /// Node-Nest AI report endpoints (parity with web `hydrawav3-api.ts` +
 /// `action.ts`). Generation is queued: analyze returns a job id, poll for the
 /// result, then persist.
@@ -27,6 +30,7 @@ class AiReportRemoteSource {
   /// `POST ai/analyze` — enqueue a job; returns `{ id, status, ... }` or the
   /// full AnalysisOutput inline (see [AnalysisStatus.fromJson]).
   Future<AnalysisStatus> analyze(Map<String, dynamic> body) async {
+    if (!aiReportsEnabled) throw StateError('Report feature is disabled');
     try {
       final response = await _dio.post(
         ApiEndpoints.aiReportAnalyze,
@@ -47,6 +51,7 @@ class AiReportRemoteSource {
   /// returns '' on any failure so generation still proceeds with the backend
   /// default. Practitioner tokens are authorized for this endpoint.
   Future<String> liveAnalysisPrompt() async {
+    if (!aiReportsEnabled) return '';
     try {
       final response = await _dio.get(ApiEndpoints.promptAnalysisLive);
       final data = response.data;
@@ -59,6 +64,7 @@ class AiReportRemoteSource {
 
   /// `GET ai/analyze/:id` — poll job status/result.
   Future<AnalysisStatus> status(String id) async {
+    if (!aiReportsEnabled) throw StateError('Report feature is disabled');
     try {
       final response = await _dio.get(
         ApiEndpoints.aiReportAnalyzeStatus(id),
@@ -75,6 +81,7 @@ class AiReportRemoteSource {
 
   /// `POST ai-reports` — persist the completed report. Returns the saved report.
   Future<Map<String, dynamic>> persist(Map<String, dynamic> body) async {
+    if (!aiReportsEnabled) throw StateError('Report feature is disabled');
     try {
       final response = await _dio.post(
         ApiEndpoints.aiReports,
@@ -102,6 +109,7 @@ class AiReportRemoteSource {
     int page = 1,
     int limit = 10,
   }) async {
+    if (!aiReportsEnabled) return const [];
     try {
       final response = await _dio.get(
         ApiEndpoints.aiReportsAll,
@@ -132,6 +140,7 @@ class AiReportRemoteSource {
 
   /// `GET ai-reports/:id` — a single report.
   Future<Map<String, dynamic>?> getById(String id) async {
+    if (!aiReportsEnabled) return null;
     try {
       final response = await _dio.get(ApiEndpoints.aiReportById(id));
       final data = response.data;
@@ -150,6 +159,7 @@ class AiReportRemoteSource {
     String? userId,
     int? organizationId,
   }) async {
+    if (!aiReportsEnabled) return null;
     try {
       final response = await _dio.get(
         ApiEndpoints.aiReportsRecent,

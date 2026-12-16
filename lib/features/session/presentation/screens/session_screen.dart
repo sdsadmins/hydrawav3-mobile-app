@@ -1968,7 +1968,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
         context,
         icon: Icons.bluetooth_disabled_rounded,
         iconColor: pal.mid,
-        title: 'Your Hydrawave device is not in range',
+        title: 'Your Hydrawav3 unit is not in range',
         message:
             '${_deviceLabel(deviceId)} lost its Bluetooth connection. Please '
             'move closer to the device or bring it nearer to your phone and '

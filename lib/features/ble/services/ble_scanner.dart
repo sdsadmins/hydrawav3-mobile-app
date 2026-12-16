@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -23,6 +24,9 @@ class BleScanner {
   // Global guard to prevent parallel scan attempts from multiple scanner
   // instances (e.g. due to Riverpod lifecycle / multiple ProviderScopes).
   static bool _globalScanActive = false;
+  static bool _locationPermissionPrompted = false;
+  static const MethodChannel _permissionChannel =
+      MethodChannel('hydrawav3/background_session/methods');
 
   StreamSubscription<List<ScanResult>>? _scanSubscription;
   StreamSubscription<BluetoothAdapterState>? _adapterSub;
@@ -221,19 +225,23 @@ class BleScanner {
       if (Platform.isAndroid) {
         final scan = await Permission.bluetoothScan.request();
         final connect = await Permission.bluetoothConnect.request();
-        // Some Android devices still require location permission and location
-        // services enabled for scan results to appear.
-        final location = await Permission.location.request();
-
         if (!scan.isGranted || !connect.isGranted) {
           appLogger.w('BLE: Missing bluetooth permissions (scan/connect)');
           _isScanning = false;
           _globalScanActive = false;
           return;
         }
-        if (!location.isGranted) {
-          appLogger
-              .w('BLE: Location permission not granted (scan may be empty)');
+        final sdkInt = await _androidSdkInt();
+        if (sdkInt != null && sdkInt <= 30) {
+          final locationStatus = await Permission.location.status;
+          if (locationStatus.isDenied && !_locationPermissionPrompted) {
+            _locationPermissionPrompted = true;
+            final location = await Permission.location.request();
+            if (!location.isGranted) {
+              appLogger.w(
+                  'BLE: Location permission not granted (scan may be empty)');
+            }
+          }
         }
       } else if (Platform.isIOS) {
         // On iOS, CoreBluetooth itself presents the permission prompt the first
@@ -300,7 +308,7 @@ class BleScanner {
 
       await FlutterBluePlus.startScan(
         timeout: timeout ?? BleConstants.scanTimeout,
-        androidUsesFineLocation: true,
+        androidUsesFineLocation: false,
       );
 
       _scanSubscription = FlutterBluePlus.onScanResults.listen(
@@ -346,6 +354,17 @@ class BleScanner {
       appLogger.e('BLE: Failed to start scan: $e');
       _isScanning = false;
       _globalScanActive = false;
+    }
+  }
+
+  Future<int?> _androidSdkInt() async {
+    try {
+      return await _permissionChannel.invokeMethod<int>('getAndroidSdkInt');
+    } on PlatformException catch (e) {
+      appLogger.w('BLE: Could not read Android SDK level: ${e.message}');
+      return null;
+    } on MissingPluginException {
+      return null;
     }
   }
 

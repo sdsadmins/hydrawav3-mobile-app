@@ -5,27 +5,15 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/theme/hw_tokens.dart';
 import '../../../../core/theme/widgets/hw_primitives.dart';
-import '../../../payments/presentation/providers/token_balance_provider.dart';
 
-/// The AI Hub — three cards, ported from the UI spec's `renderAIHub()`
+/// The AI Hub, ported from the UI spec's `renderAIHub()`
 /// (app.js:2708).
-///
-/// Chat, reports and the guided assessment each get one entry point rather
-/// than being scattered across the More list.
 class AiHubScreen extends ConsumerWidget {
   const AiHubScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = RefPalette.of(context);
-    final plan = ref.watch(currentPlanProvider).valueOrNull;
-    final grant = ref.watch(planTokenGrantProvider).valueOrNull;
-
-    // Reports left comes straight from the plan; the period total is derived
-    // from the product's token grant, exactly as the plan sheet does it.
-    final left = plan?.aiReportsAvailable;
-    final total = plan?.totalForGrant(left, grant)?.round();
-
     return Scaffold(
       backgroundColor: p.bg,
       body: SafeArea(
@@ -37,9 +25,7 @@ class AiHubScreen extends ConsumerWidget {
             children: [
               HwBackBar(
                 title: 'AI Hub',
-                subtitle: (left != null && total != null)
-                    ? '${total - left} of $total AI reports used this month'
-                    : 'Chat, reports & guided assessment',
+                subtitle: 'Chat about protocols, placement, and recovery',
                 onBack: () => _back(context),
               ),
               const SizedBox(height: HwSpace.s2),
@@ -53,54 +39,6 @@ class AiHubScreen extends ConsumerWidget {
                 onTap: () => context.go(RoutePaths.assistant),
               ),
 
-              // 2 — reports, per client. Reports belong to a person, so this
-              // opens the client list and their reports are one tap in;
-              // `/ai-reports` with no client would flatten every org report
-              // into one anonymous list.
-              HwCard(
-                onTap: null,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    HwCardHeader(
-                      'AI Reports',
-                      trailing: left == null
-                          ? null
-                          : HwPill('$left left', tone: HwPillTone.copper),
-                    ),
-                    const SizedBox(height: 8),
-                    const HwComingSoonBanner(),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Kinetic-chain reports with placements & at-home plans.',
-                      style: TextStyle(
-                          fontSize: HwType.sm, height: 1.45, color: p.ink2),
-                    ),
-                  ],
-                ),
-              ),
-
-              // 3 — start a guided assessment. This used to land on the Session
-              // tab because the wizard was only reachable inline from session
-              // setup; it's now its own screen, so the card goes straight there.
-              // HwCard(
-              //   onTap: () => context.push(RoutePaths.guidedAssessment),
-              //   child: const Column(
-              //     crossAxisAlignment: CrossAxisAlignment.stretch,
-              //     children: [
-              //       HwCardHeader(
-              //         'Generate a report',
-              //         trailing: HwPill('~2 min'),
-              //       ),
-              //       SizedBox(height: 4),
-              //       _Body(
-              //         'Complete Area of Focus, Range of Motion, Daily '
-              //         'Activities, Sleep posture and Hardest position to '
-              //         'generate a report.',
-              //       ),
-              //     ],
-              //   ),
-              // ),
             ],
           ),
         ),
@@ -114,23 +52,6 @@ class AiHubScreen extends ConsumerWidget {
     } else {
       context.go(RoutePaths.settings);
     }
-  }
-}
-
-class _Body extends StatelessWidget {
-  final String text;
-  const _Body(this.text);
-
-  @override
-  Widget build(BuildContext context) {
-    return Text(
-      text,
-      style: TextStyle(
-        fontSize: HwType.sm,
-        height: 1.45,
-        color: RefPalette.of(context).ink2,
-      ),
-    );
   }
 }
 

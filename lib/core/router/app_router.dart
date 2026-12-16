@@ -5,6 +5,10 @@ import 'package:go_router/go_router.dart';
 
 import '../theme/hw_tokens.dart';
 import '../theme/widgets/hw_icon.dart';
+import '../network/connectivity_service.dart';
+import '../../features/clients/presentation/providers/client_providers.dart';
+import '../../features/protocols/presentation/providers/protocol_provider.dart';
+import '../../features/history/data/history_repository.dart';
 import '../../features/auth/presentation/providers/auth_provider.dart';
 import '../../features/auth/presentation/providers/client_auth_provider.dart';
 import '../../features/assistant/presentation/screens/assistant_screen.dart';
@@ -40,15 +44,8 @@ import '../../features/settings/presentation/screens/settings_screen.dart';
 import '../../features/settings/presentation/screens/subscription_screen.dart';
 import '../../features/presets/presentation/screens/preset_management_screen.dart';
 import '../../features/ai_chat/presentation/screens/chat_screen.dart';
-import '../../features/ai_report/presentation/providers/ai_report_providers.dart';
-import '../../features/intake/presentation/screens/guided_assessment_screen.dart';
-import '../../features/ai_report/presentation/screens/ai_report_screen.dart';
-import '../../features/ai_report/presentation/screens/ai_reports_list_screen.dart';
-import '../../features/ai_report/presentation/screens/kinetic_chain_3d_screen.dart';
-import '../../features/clients/presentation/screens/clients_list_screen.dart';
 import '../../features/clients/presentation/screens/users_screen.dart';
 import '../../features/clients/presentation/screens/client_detail_screen.dart';
-import '../../features/clients/presentation/screens/client_lease_screen.dart';
 import '../../features/client_session/presentation/screens/client_session_screen.dart';
 import 'route_names.dart';
 import '../../features/tour/app_tour.dart' show tourKey;
@@ -414,54 +411,6 @@ final routerProvider = Provider<GoRouter>((ref) {
           name: RouteNames.chat,
           builder: (c, s) => const ChatScreen()),
       GoRoute(
-        path: RoutePaths.aiReport,
-        name: RouteNames.aiReport,
-        builder: (c, s) {
-          final extra = s.extra;
-          final report = extra is Map<String, dynamic> ? extra : null;
-          return AiReportScreen(report: report);
-        },
-      ),
-      GoRoute(
-        path: RoutePaths.aiReports,
-        name: RouteNames.aiReports,
-        builder: (c, s) {
-          final extra = s.extra;
-          final m = extra is Map<String, dynamic> ? extra : const {};
-          return AiReportsListScreen(
-            clientId: m['clientId'] as String?,
-            title: m['title'] as String?,
-          );
-        },
-      ),
-      GoRoute(
-        path: RoutePaths.aiReportClients,
-        name: RouteNames.aiReportClients,
-        builder: (c, s) => const ClientsListScreen(),
-      ),
-      // The 5-step Guided Assessment (the spec's `scr-wizard`). Full screen and
-      // outside the shell: the body stage and the per-area protractor need the
-      // room, and it used to be duplicated inline on two different hosts.
-      GoRoute(
-        path: RoutePaths.guidedAssessment,
-        name: RouteNames.guidedAssessment,
-        builder: (c, s) => const GuidedAssessmentScreen(),
-      ),
-      GoRoute(
-        path: RoutePaths.kineticChain3d,
-        name: RouteNames.kineticChain3d,
-        builder: (c, s) {
-          final m = s.extra is Map<String, dynamic>
-              ? s.extra as Map<String, dynamic>
-              : const <String, dynamic>{};
-          return KineticChain3DScreen(
-            patternLabel: (m['patternLabel'] as String?) ?? '3D Kinetic Chain',
-            payload: (m['payload'] as Map<String, dynamic>?) ??
-                const <String, dynamic>{},
-          );
-        },
-      ),
-      GoRoute(
         path: RoutePaths.clientHome,
         name: RouteNames.clientHome,
         builder: (c, s) => const ClientSessionScreen(),
@@ -473,18 +422,6 @@ final routerProvider = Provider<GoRouter>((ref) {
           final extra = s.extra;
           final m = extra is Map<String, dynamic> ? extra : const {};
           return ClientDetailScreen(
-            clientId: (m['clientId'] as String?) ?? '',
-            title: m['title'] as String?,
-          );
-        },
-      ),
-      GoRoute(
-        path: RoutePaths.clientLease,
-        name: RouteNames.clientLease,
-        builder: (c, s) {
-          final extra = s.extra;
-          final m = extra is Map<String, dynamic> ? extra : const {};
-          return ClientLeaseScreen(
             clientId: (m['clientId'] as String?) ?? '',
             title: m['title'] as String?,
           );
@@ -532,23 +469,14 @@ class _AppShell extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final location = GoRouterState.of(context).matchedLocation;
     final idx = _tabIndexFor(location);
-
-    // AI report generation runs in the background and the user is free to walk
-    // away from the screen that started it, so completion has to be announced
-    // app-wide. This is the only listener — the old in-screen status banner was
-    // removed when the reports list took over showing in-flight jobs.
-    ref.listen<List<AiReportJob>>(aiReportGenerationProvider, (prev, next) {
-      final seen = {
-        for (final j in prev ?? const <AiReportJob>[]) j.id: j.phase
-      };
-      for (final job in next) {
-        if (seen[job.id] == job.phase) continue; // unchanged
-        if (job.phase == AiReportPhase.done) {
-          _toast(context, '${job.label} ready ✓');
-        } else if (job.phase == AiReportPhase.error) {
-          _toast(context, job.message ?? 'AI report failed', isError: true);
-        }
-      }
+    // Back online: reload what an offline start left empty.
+    ref.listen<bool>(isOnlineProvider, (was, now) {
+      if (was != false || !now) return;
+      ref.invalidate(clientListProvider);
+      ref.invalidate(protocolListProvider);
+      ref.invalidate(profileProvider);
+      ref.invalidate(allSessionsProvider);
+      ref.read(authStateProvider.notifier).refreshProfile();
     });
 
     // Backend-driven live feed (same source as the History → Live tab) so the

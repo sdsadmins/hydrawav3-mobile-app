@@ -7,7 +7,7 @@ import '../../../../core/router/route_names.dart';
 import '../providers/client_providers.dart';
 
 /// Clients list (parity with the web `practitioner/clients`). Selecting a client
-/// opens their detail screen (device lease on top, AI report history below).
+/// opens their detail screen.
 class ClientsListScreen extends ConsumerWidget {
   const ClientsListScreen({super.key});
 
@@ -61,13 +61,13 @@ class ClientsListScreen extends ConsumerWidget {
               },
               child: filtered.when(
               loading: () => const Center(child: CircularProgressIndicator()),
-              error: (e, _) => ListView(
+              error: (_, __) => ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 children: [
                   const SizedBox(height: 120),
                   Padding(
                     padding: const EdgeInsets.all(24),
-                    child: Text('Failed to load clients: $e',
+                    child: Text("Couldn't load clients. Check your connection, then pull down to retry.",
                         textAlign: TextAlign.center,
                         style: TextStyle(color: ThemeConstants.error)),
                   ),
@@ -97,9 +97,8 @@ class ClientsListScreen extends ConsumerWidget {
                     final c = clients[i];
                     return InkWell(
                       borderRadius: BorderRadius.circular(14),
-                      // Open the combined client detail screen: device lease on
-                      // top, AI report history below. Refresh on return so the
-                      // lease icon/badge reflects any change made in there.
+                      // Open the client detail screen and refresh the list on
+                      // return.
                       onTap: () async {
                         await context.pushNamed(
                           RouteNames.clientDetail,
@@ -153,30 +152,6 @@ class ClientsListScreen extends ConsumerWidget {
                                   ),
                                 ],
                               ),
-                            ),
-                            IconButton(
-                              tooltip: 'Device lease',
-                              icon: Icon(
-                                c.isLeaseActive
-                                    ? Icons.bluetooth_connected_rounded
-                                    : Icons.bluetooth_rounded,
-                                color: c.isLeaseActive
-                                    ? ThemeConstants.success
-                                    : ThemeConstants.textTertiary,
-                              ),
-                              // Await the lease screen, then refresh so the
-                              // lease state (icon/badge) reflects any register/
-                              // activate/deactivate done there.
-                              onPressed: () async {
-                                await context.pushNamed(
-                                  RouteNames.clientLease,
-                                  extra: {
-                                    'clientId': c.id,
-                                    'title': c.displayName,
-                                  },
-                                );
-                                ref.invalidate(clientListProvider);
-                              },
                             ),
                             Icon(Icons.chevron_right_rounded,
                                 color: ThemeConstants.textTertiary),

@@ -98,11 +98,9 @@ void main() {
     expect(find.text('Performance'), findsOneWidget);
     expect(find.text('Recovery'), findsOneWidget);
     expect(find.text('Sessions'), findsOneWidget);
-    // Lease moved behind a button to the existing lease screen; a new
-    // report starts the existing guided assessment.
-    await tester.ensureVisible(find.text('Hand off a unit'));
-    expect(find.text('Hand off a unit'), findsOneWidget);
-    expect(find.text('New Mobility Report'), findsOneWidget);
+    // Rentals are hidden until they launch; AI reports are out of the app.
+    expect(find.text('Hand off a unit'), findsNothing);
+    expect(find.text('New Mobility Report'), findsNothing);
     expect(find.text('Session & outcome history'), findsOneWidget);
   });
 
@@ -112,7 +110,7 @@ void main() {
     final tile = tester.getSize(find.ancestor(
         of: find.text('Performance'), matching: find.byType(Container)).first);
     expect(tile.height, lessThan(140)); // tiles keep the phone height
-    final card = tester.getRect(find.text('Hand off a unit'));
+    final card = tester.getRect(find.text('Session & outcome history'));
     expect(card.left, greaterThan(0));
   });
 

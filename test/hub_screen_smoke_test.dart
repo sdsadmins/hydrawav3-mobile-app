@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -28,7 +29,11 @@ import 'package:hydrawav3/features/session_coach/domain/session_coach_models.dar
 /// that bug present — only laying the widget out catches it. Every Hub module
 /// at every size belongs in this test.
 void main() {
-  setUp(() => SharedPreferences.setMockInitialValues({}));
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    // the Hub reads the token store; a fake answers at once
+    FlutterSecureStorage.setMockInitialValues({});
+  });
 
   /// Lays [child] out under genuinely unbounded height, which is what a
   /// CustomScrollView gives its slivers.
@@ -62,6 +67,8 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(seconds: 3));
+    // lets the 4 s count-up finish
+    await tester.pump(const Duration(seconds: 2));
   }
 
   for (final module in HubModule.values) {
@@ -165,8 +172,9 @@ void main() {
     // ALL includes the older miss: 3 of 5.
     expect(find.textContaining('60%'), findsOneWidget);
     expect(find.text('Scores appear after post-session checks'), findsNothing);
-    // 5 sessions x 30 min.
-    expect(find.text('2.5 h', findRichText: true), findsOneWidget);
+    // usage is counted in credits, not hours (none known here)
+    expect(find.text('2.5 h', findRichText: true), findsNothing);
+    expect(find.text('Credits used'), findsOneWidget);
     expect(find.text('Deep-Tension Recovery'), findsOneWidget);
 
     // Switching the window re-scores and redraws.
@@ -238,6 +246,7 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(seconds: 2));
   }
 
   testWidgets('Game Prep counts who is prepped and leads with the longest wait',

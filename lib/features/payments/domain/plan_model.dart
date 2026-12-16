@@ -107,9 +107,9 @@ class SubscriptionPlan {
   factory SubscriptionPlan.fromJson(Map<String, dynamic> json) {
     // Backend `getCurrentPlan` returns `planName` (= product name, e.g. "Pro"),
     // not `name`, and exposes `hasActivePlan`/`isFreePlan` rather than a status.
-    final displayName = (json['planName'] ?? json['plan'] ?? json['name'])
-            ?.toString() ??
-        'Free';
+    final displayName = _correctPlanName(
+      (json['planName'] ?? json['plan'] ?? json['name'])?.toString() ?? 'Free',
+    );
     final hasActive = json['hasActivePlan'] == true;
     final isFree = json['isFreePlan'] == true;
     final status = json['status']?.toString() ??
@@ -191,7 +191,7 @@ class Product {
   factory Product.fromJson(Map<String, dynamic> json) => Product(
         // Mongo documents come back with `_id`.
         id: (json['id'] ?? json['_id'])?.toString(),
-        name: json['name'] as String? ?? '',
+        name: _correctPlanName(json['name'] as String? ?? ''),
         description: json['description'] as String?,
         monthlyPrice: (json['monthlyPrice'] as num?)?.toDouble(),
         yearlyPrice: (json['yearlyPrice'] as num?)?.toDouble(),
@@ -203,3 +203,8 @@ class Product {
         aiCredit: (json['aiCredit'] as num?)?.toDouble(),
       );
 }
+
+String _correctPlanName(String value) => value.replaceAll(
+      RegExp('Enterprice', caseSensitive: false),
+      'Enterprise',
+    );

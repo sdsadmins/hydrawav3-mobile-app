@@ -1,19 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../../../core/constants/theme_constants.dart';
-import '../../../../core/router/route_names.dart';
-import '../../../ai_report/data/ai_report_repository.dart';
-import '../../../ai_report/presentation/widgets/ai_report_status_banner.dart';
 import '../../../clients/presentation/widgets/client_selection_section.dart';
-import '../../../intake/presentation/providers/guided_assessment_provider.dart';
-import '../../../intake/presentation/widgets/guided_assessment_panel.dart';
-import '../../../intake/presentation/widgets/session_type_cards.dart';
 import '../../../notifications/domain/app_notification.dart';
 import '../../../notifications/presentation/providers/notification_provider.dart';
 import '../../../payments/presentation/widgets/token_balance_badge.dart';
-import '../../../session_plan/presentation/widgets/session_plan_section.dart';
 
 /// The "AI" tab: hosts Client/Guest selection and session guidance. All state
 /// lives in global providers, so the Devices screen's Start button still reads
@@ -23,11 +15,6 @@ class AiScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // The Guided Assessment is opt-in for Client mode too — picking a client no
-    // longer forces the body-part / assessment steps, so the Guided vs Quick
-    // Start chooser shows either way and only Guided opens the panel.
-    final isGuided = ref.watch(sessionTypeProvider) == SessionType.guided;
-
     return Scaffold(
       backgroundColor: ThemeConstants.background,
       body: SafeArea(
@@ -56,24 +43,14 @@ class AiScreen extends ConsumerWidget {
             ),
             const SizedBox(height: 2),
             Text(
-              'Client mode, guided assessment & AI reports',
+              'Client mode and session guidance',
               style: TextStyle(
                 fontSize: 14,
                 color: ThemeConstants.textSecondary,
               ),
             ),
             const SizedBox(height: 12),
-            const AiReportStatusBanner(),
-            const SizedBox(height: 12),
             const ClientSelectionSection(),
-            const SizedBox(height: 12),
-            const SessionTypeCards(),
-            if (isGuided) ...[
-              const SizedBox(height: 12),
-              const GuidedAssessmentPanel(),
-            ],
-            const SizedBox(height: 12),
-            const SessionPlanSection(),
           ],
         ),
       ),
@@ -84,7 +61,7 @@ class AiScreen extends ConsumerWidget {
 /// Bell button with an unread badge. Tapping opens the notifications sheet.
 /// The unread count comes from [unreadNotificationCountProvider], which fetches
 /// `/notifications/:userId` and live-refreshes off the /payments credits socket
-/// (the same signal fired when an AI report finishes generating).
+/// (the same signal fired when account credits change).
 class _NotificationBell extends ConsumerWidget {
   const _NotificationBell();
 
@@ -259,36 +236,9 @@ class _NotificationTile extends ConsumerWidget {
     return '$dd/$mm · $hh:$mi';
   }
 
-  /// Mark read, then (if the notification carries a report id) fetch that report
-  /// and open [AiReportScreen] — mirrors the web's notification click.
-  Future<void> _onTap(BuildContext context, WidgetRef ref) async {
+  /// Mark the notification read.
+  void _onTap(WidgetRef ref) {
     if (!n.read) markNotificationRead(ref, n.id);
-
-    final reportId = n.reportId;
-    if (reportId == null || reportId.isEmpty) return;
-
-    // Capture router + messenger before popping the sheet (its context dies).
-    final router = GoRouter.of(context);
-    final messenger = ScaffoldMessenger.of(context);
-    Navigator.of(context).pop();
-    messenger.showSnackBar(
-      const SnackBar(content: Text('Opening report…'), duration: Duration(seconds: 1)),
-    );
-    try {
-      final report =
-          await ref.read(aiReportRepositoryProvider).getById(reportId);
-      if (report == null) {
-        messenger.showSnackBar(
-          const SnackBar(content: Text('Report not found.')),
-        );
-        return;
-      }
-      router.pushNamed(RouteNames.aiReport, extra: report);
-    } catch (_) {
-      messenger.showSnackBar(
-        const SnackBar(content: Text('Could not open the report.')),
-      );
-    }
   }
 
   @override
@@ -296,7 +246,7 @@ class _NotificationTile extends ConsumerWidget {
     final color = _color();
     return InkWell(
       borderRadius: BorderRadius.circular(14),
-      onTap: () => _onTap(context, ref),
+      onTap: () => _onTap(ref),
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(

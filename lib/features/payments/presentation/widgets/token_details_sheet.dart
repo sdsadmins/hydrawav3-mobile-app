@@ -157,7 +157,6 @@ class _PlanBody extends ConsumerWidget {
     final org = ref.watch(authStateProvider).selectedOrgName;
     final enterprise = _isEnterprise(plan);
     final seconds = plan?.sessionDurationSeconds;
-    final reports = plan?.aiReportsAvailable;
     final devices = plan?.deviceLimit;
 
     // One pool drives every gauge, so one fraction fills every bar. The live
@@ -168,7 +167,6 @@ class _PlanBody extends ConsumerWidget {
         ? (left / total).clamp(0.0, 1.0).toDouble()
         : null;
     final secondsTotal = plan?.totalForGrant(seconds, grant);
-    final reportsTotal = plan?.totalForGrant(reports, grant);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -234,34 +232,6 @@ class _PlanBody extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: HwSpace.s2),
-
-        HwCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              HwCardHeader(
-                'Full Mobility Reports left',
-                trailing: HwPill(
-                  reports?.toString() ?? '--',
-                  tone: HwPillTone.info,
-                  tabular: true,
-                ),
-              ),
-              if (fraction != null) ...[
-                const SizedBox(height: 7),
-                HwBar(fraction, gradient: HwBar.infoToGood),
-              ],
-              const SizedBox(height: 6),
-              Text(
-                reportsTotal != null && reports != null
-                    ? '${reportsTotal.round() - reports} of '
-                        '${reportsTotal.round()} AI reports used this period'
-                    : 'AI reports available on this plan',
-                style: TextStyle(fontSize: HwType.eyebrow, color: p.ink2),
-              ),
-            ],
-          ),
-        ),
 
         const SizedBox(height: HwSpace.s3),
         Text(

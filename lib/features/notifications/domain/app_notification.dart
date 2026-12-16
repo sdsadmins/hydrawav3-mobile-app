@@ -25,6 +25,14 @@ class AppNotification {
     this.createdAt,
   });
 
+  bool get isReportRelated {
+    if (reportId != null && reportId!.isNotEmpty) return true;
+    final text = '$title $message'.toLowerCase();
+    return text.contains('report') ||
+        text.contains('kinetic chain') ||
+        text.contains('mobility report');
+  }
+
   factory AppNotification.fromJson(Map<String, dynamic> json) {
     final data = json['data'];
     return AppNotification(

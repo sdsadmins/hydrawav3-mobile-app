@@ -776,6 +776,14 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
     return name.contains('recovery') || tag.contains('recover');
   }
 
+  /// Activation or Recovery, when a protocol clearly belongs to one.
+  static String? _sideOf(ProtocolSelectionOption p) {
+    final a = _fitsGoal(p, kSupportActivation);
+    final r = _fitsGoal(p, kSupportRecovery);
+    if (a == r) return null;
+    return a ? kSupportActivation : kSupportRecovery;
+  }
+
   /// The goal's own default: a protocol named for it, else one tagged for it.
   static ProtocolSelectionOption? _goalDefault(
       List<ProtocolSelectionOption> unlocked, String goal) {
@@ -878,7 +886,18 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
         : unlocked.where((p) => p.id == settingsDefaultId).firstOrNull;
     // v7 SUPPORT switch: the default follows the session's goal. The
     // Settings default still wins when it fits the goal.
-    final goal = ref.read(sessionGoalProvider);
+    var goal = ref.read(sessionGoalProvider);
+    // Until the practitioner picks a side, the switch starts on the side of
+    // their default protocol.
+    final side = settingsDefault == null ? null : _sideOf(settingsDefault);
+    if (side != null &&
+        side != goal &&
+        !ref.read(sessionGoalProvider.notifier).saved) {
+      goal = side;
+      Future.microtask(() {
+        if (mounted) ref.read(sessionGoalProvider.notifier).suggest(side);
+      });
+    }
     final hardDefault = _findDefaultProtocolOption(unlocked);
     final defaultProtocol = (settingsDefault != null &&
                 _fitsGoal(settingsDefault, goal)
@@ -1141,10 +1160,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
           ),
       ];
 
-      // Thread Client/Guest + Guided Assessment so the synced intake carries
-      // clientId + the real guided fields (web parity). Client sessions always
-      // run the Guided Assessment (Quick Start is Guest-only), so capture
-      // intake in Client mode OR when a Guest chose Guided.
+      // Thread client context and any captured intake fields into session sync.
       final sessionType = ref.read(sessionTypeProvider);
       final intake =
           (clientMode == ClientMode.client || sessionType == SessionType.guided)
@@ -1237,8 +1253,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
   }) {
     final enabled = !_starting && canStart;
 
-    // Explain why Start is disabled so it never looks stuck (esp. now that the
-    // Guided Assessment moved to the AI tab).
+    // Explain why Start is disabled so it never looks stuck.
     String? reason;
     if (!enabled && !_starting) {
       if (runIds.isEmpty) {
@@ -1274,7 +1289,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
               backgroundColor: ThemeConstants.accent,
               foregroundColor: Colors.white,
               // Let the disabled state fall back to the theme default (grayish),
-              // matching the "Generate AI Report" button in light mode.
+              // matching the disabled state in light mode.
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
               ),
@@ -1342,7 +1357,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         icon: const Icon(Icons.key_rounded),
-        title: const Text('Unit on lease'),
+        title: const Text('Unit on rental'),
         content: Text(message),
         actions: [
           TextButton(
@@ -2484,7 +2499,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
                                         child: Text(
                                           target.transport ==
                                                   SessionTransport.ble
-                                              ? 'No Bluetooth units connected. Scan below or connect an available unit.'
+                                              ? 'No units connected. Scan below or connect an available unit.'
                                               : 'No WiFi units selected. Set up WiFi from the Unit Center.',
                                           textAlign: TextAlign.center,
                                           style: TextStyle(

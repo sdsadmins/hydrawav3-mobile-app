@@ -123,7 +123,43 @@ class CoachMuscle {
       }
     }
     if (side == 'left' || side == 'right') return side;
-    return _sideOfName(muscleName);
+    final namedSide = _sideOfName(muscleName);
+    if (namedSide != null) return namedSide;
+
+    // Some coach records omit the muscle's own side and mesh link even
+    // though the pad records have them. Use the pad metadata as a fallback so
+    // mirroring moves its colored muscle highlight along with the pad. Only
+    // infer a side when every available pad agrees; cross-body placements are
+    // ambiguous and must keep the muscle as authored.
+    String? markerSide(Map<String, dynamic>? marker) {
+      if (marker == null) return null;
+      final markerSide = marker['side']?.toString().trim().toLowerCase();
+      if (markerSide == 'left' || markerSide == 'right') return markerSide;
+      final markerMesh = marker['mesh']?.toString().trim() ?? '';
+      if (RegExp(r'\.l$', caseSensitive: false).hasMatch(markerMesh)) {
+        return 'left';
+      }
+      if (RegExp(r'\.r$', caseSensitive: false).hasMatch(markerMesh)) {
+        return 'right';
+      }
+      final named = _sideOfName((marker['region'] ?? '').toString());
+      if (named != null) return named;
+      // Last: where the pad sits. The model is centred on x = 0 with the
+      // body's left at +x (perf_mesh_anchors.json); a pad on the midline
+      // tells nothing.
+      final pos = marker['position'];
+      if (pos is List && pos.length == 3 && pos[0] is num) {
+        final x = (pos[0] as num).toDouble();
+        if (x > _kMidlineX) return 'left';
+        if (x < -_kMidlineX) return 'right';
+      }
+      return null;
+    }
+
+    final padSides = [markerSide(sun), markerSide(moon)]
+        .whereType<String>()
+        .toSet();
+    return padSides.length == 1 ? padSides.first : null;
   }
 }
 
@@ -132,6 +168,16 @@ class CoachMuscle {
 // same set on the OTHER side instead — only that side, not both: every pad is
 // reflected across the midline and each sided muscle swaps to its twin. Pad
 // types and colours stay as saved.
+
+/// How far from the midline (model units) a pad must sit to count as one
+/// side; closer is a centre placement and is not flipped.
+const _kMidlineX = 0.02;
+
+/// The name with its side, for the viewer: "Latissimus dorsi" on the left
+/// lights "Latissimus dorsi (Left)" only, not both sides.
+String _withSide(String name, String side) => _sideOfName(name) != null
+    ? name
+    : '$name (${side[0].toUpperCase()}${side.substring(1)})';
 
 /// Side word in a name: "Left Soleus", "Extensor digitorum (Left)".
 final _sideWordRe =
@@ -189,9 +235,37 @@ Map<String, dynamic> _mirrorMarker(Map<String, dynamic> marker) {
 
 /// The muscle on the other side: name, nodes and side swapped (a centre
 /// muscle keeps them), pads reflected, colours and pad types as saved.
+// The web's colours (Types/sessionCoachTypes.ts): muscles red ⇄ blue, pads
+// red ⇄ indigo.
+const _kRed = '#EF4444';
+const _kMuscleBlue = '#3B82F6';
+const _kPadIndigo = '#818CF8';
+bool _isRed(String c) => c.toUpperCase() == _kRed;
+String _oppositeMuscleColor(String c) => _isRed(c) ? _kMuscleBlue : _kRed;
+String _oppositePadColor(String c) => _isRed(c) ? _kPadIndigo : _kRed;
+
 CoachMuscle _flipMuscle(CoachMuscle src) {
   final from = src.bodySide;
   final to = from == null ? null : _otherSide(from);
+  // Web parity (addSessionCoach `mirrorMuscleContent`): the other side's
+  // muscle takes the opposite colour, and a muscle with one pad gets the
+  // opposite pad (a Sun becomes a Moon) in the opposite colour. A muscle
+  // with both pads keeps them as they are. A centre muscle is unchanged.
+  if (to != null && (src.sun == null) != (src.moon == null)) {
+    final onlySun = src.sun != null;
+    final pad = _mirrorMarker(onlySun ? src.sun! : src.moon!);
+    return CoachMuscle(
+      muscleId: src.muscleId,
+      muscleName: _swapSideInName(src.muscleName, to),
+      meshNames: [for (final m in src.meshNames) _swapMeshSide(m)],
+      side: to,
+      muscleColor: _oppositeMuscleColor(src.muscleColor),
+      sun: onlySun ? null : {...pad, 'type': 'sun'},
+      moon: onlySun ? {...pad, 'type': 'moon'} : null,
+      sunColor: _oppositePadColor(src.moonColor),
+      moonColor: _oppositePadColor(src.sunColor),
+    );
+  }
   return CoachMuscle(
     muscleId: src.muscleId,
     muscleName:
@@ -200,7 +274,8 @@ CoachMuscle _flipMuscle(CoachMuscle src) {
         ? src.meshNames
         : [for (final m in src.meshNames) _swapMeshSide(m)],
     side: to ?? src.side,
-    muscleColor: src.muscleColor,
+    muscleColor:
+        to == null ? src.muscleColor : _oppositeMuscleColor(src.muscleColor),
     sun: src.sun == null ? null : _mirrorMarker(src.sun!),
     moon: src.moon == null ? null : _mirrorMarker(src.moon!),
     sunColor: src.sunColor,
@@ -347,7 +422,10 @@ class CoachSet {
         for (final m in muscles)
           if (m.muscleName.trim().isNotEmpty || m.meshNames.isNotEmpty)
             {
-              'name': m.muscleName,
+              // a muscle whose side came only from its pad lights that side
+              'name': m.meshNames.isEmpty && m.bodySide != null
+                  ? _withSide(m.muscleName, m.bodySide!)
+                  : m.muscleName,
               'color': m.muscleColor,
               if (m.meshNames.isNotEmpty) 'meshes': m.meshNames,
             },

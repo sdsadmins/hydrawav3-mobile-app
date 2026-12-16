@@ -38,6 +38,13 @@ class SessionGoalNotifier extends StateNotifier<String> {
     }
   }
 
+  /// The default protocol's side, used until the practitioner picks one.
+  /// Not saved.
+  void suggest(String goal) {
+    if (saved || state == goal) return;
+    if (goal == kSupportActivation || goal == kSupportRecovery) state = goal;
+  }
+
   void set(String goal) {
     if (goal != kSupportActivation && goal != kSupportRecovery) return;
     state = goal;

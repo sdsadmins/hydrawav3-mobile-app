@@ -63,47 +63,41 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
   }
 
-  testWidgets('no lease: offered a hand-off', (tester) async {
-    await pump(tester, const Client(id: 'c1', clientName: 'Tyreek Hall'));
-    expect(find.text('Hand off a unit'), findsOneWidget);
-    expect(find.text('Device lease'), findsNothing);
-  });
-
-  testWidgets('active lease: shown with its unit, managed — no hand-off',
-      (tester) async {
-    await pump(
-        tester,
-        Client(
-          id: 'c1',
-          clientName: 'Tyreek Hall',
-          leaseId: 'L1',
-          leaseActive: true,
-          macAddress: '74:4D:BD:A0:A3:ED',
-          leaseDate: DateTime(2026, 10, 20),
-        ));
-    expect(find.text('Hand off a unit'), findsNothing);
-    expect(find.text('Device lease'), findsOneWidget);
-    expect(find.text('Active'), findsOneWidget);
-    expect(find.text('Unit 74:4D:BD:A0:A3:ED · since Oct 20, 2026'),
-        findsOneWidget);
-    expect(find.text('Manage lease'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('pending lease: shown as pending, finish the hand-off',
-      (tester) async {
-    await pump(
-        tester,
-        const Client(
-          id: 'c1',
-          clientName: 'Tyreek Hall',
-          leaseId: 'L1',
-          macAddress: '74:4D:BD:A0:A3:ED',
-        ));
-    expect(find.text('Hand off a unit'), findsNothing);
-    expect(find.text('Pending'), findsOneWidget);
-    expect(find.text('Registered to unit 74:4D:BD:A0:A3:ED — not on the unit yet'),
-        findsOneWidget);
-    expect(find.text('Finish hand-off'), findsOneWidget);
-  });
+  // Rentals are hidden until the rental APIs are ready (QA 1.0.11 item 6):
+  // the client page offers no hand-off and shows no rental, whatever the
+  // client's lease state.
+  final cases = <String, Client>{
+    'no lease': const Client(id: 'c1', clientName: 'Tyreek Hall'),
+    'active lease': Client(
+      id: 'c1',
+      clientName: 'Tyreek Hall',
+      leaseId: 'L1',
+      leaseActive: true,
+      macAddress: '74:4D:BD:A0:A3:ED',
+      leaseDate: DateTime(2026, 10, 20),
+    ),
+    'pending lease': const Client(
+      id: 'c1',
+      clientName: 'Tyreek Hall',
+      leaseId: 'L1',
+      macAddress: '74:4D:BD:A0:A3:ED',
+    ),
+  };
+  for (final e in cases.entries) {
+    testWidgets('${e.key}: no rental entry on the client page',
+        (tester) async {
+      await pump(tester, e.value);
+      expect(tester.takeException(), isNull);
+      for (final t in [
+        'Hand off a unit',
+        'Device lease',
+        'Unit rental',
+        'Manage rental',
+        'Finish hand-off',
+      ]) {
+        expect(find.text(t), findsNothing, reason: t);
+      }
+      expect(find.text('Session & outcome history'), findsOneWidget);
+    });
+  }
 }

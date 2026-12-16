@@ -23,18 +23,18 @@ final _now = DateTime.now();
 final _items = [
   AppNotification(
       id: 'n1',
-      title: 'AI Report Generated with Malik Carter',
-      message: 'Your AI report has been generated successfully',
+      title: 'Session complete',
+      message: 'Malik Carter finished a session',
       createdAt: _now.subtract(const Duration(hours: 2))),
   AppNotification(
       id: 'n2',
-      title: 'AI Report Generated with Guest',
-      message: 'Your AI report has been generated successfully',
+      title: 'Credits added',
+      message: '500 credits were added to your plan',
       createdAt: _now.subtract(const Duration(days: 1))),
   AppNotification(
       id: 'n3',
-      title: 'AI Report Generated with Sofia Reyes',
-      message: 'Your AI report has been generated successfully',
+      title: 'Unit out of range',
+      message: "Sofia Reyes's unit lost Bluetooth",
       read: true,
       createdAt: _now.subtract(const Duration(days: 3))),
 ];
@@ -71,10 +71,9 @@ void main() {
 
     expect(find.text('Notifications'), findsOneWidget);
     expect(find.text('2 unread'), findsOneWidget);
-    expect(find.text('AI report ready'), findsNWidgets(3));
-    expect(find.text('Malik Carter · report generated'), findsOneWidget);
-    expect(find.text('Sofia Reyes · report generated'),
-        findsOneWidget); // read, dimmed
+    expect(find.text('Session complete'), findsOneWidget);
+    expect(find.text('Credits added'), findsOneWidget);
+    expect(find.text('Unit out of range'), findsOneWidget); // read, dimmed
     // opening marks the unread ones read
     expect(source.read, ['n1', 'n2']);
 
@@ -89,5 +88,12 @@ void main() {
       });
     }
     expect(tester.takeException(), isNull);
+  });
+
+  test('report notifications are left out', () {
+    const r = AppNotification(
+        id: 'r', title: 'AI Report Generated with Malik', message: 'Ready');
+    expect(r.isReportRelated, isTrue);
+    expect(_items.any((n) => n.isReportRelated), isFalse);
   });
 }

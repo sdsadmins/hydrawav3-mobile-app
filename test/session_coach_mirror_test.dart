@@ -47,7 +47,10 @@ void main() {
     expect(m.bodySide, 'left');
     expect(option1.muscleHighlights.single['meshes'],
         ['Extensor digiti minimi.l']);
-  });  test('saved left Sun shows on the right only, same pad and colours', () {
+  });  // Web parity (addSessionCoach `mirrorMuscleContent`): a muscle with one
+  // pad shows on the other side in the opposite colour, its Sun as a Moon.
+  test('saved left Sun shows on the right only, as a Moon, colours swapped',
+      () {
     final set = option1.mirrored();
     expect(set.muscles, hasLength(1)); // not both sides
     final m = set.muscles.single;
@@ -55,14 +58,15 @@ void main() {
     expect(m.meshNames, ['Extensor digiti minimi.r']);
     expect(m.side, 'right');
     expect(m.bodySide, 'right');
-    expect(m.muscleColor, '#EF4444');
-    expect(m.moon, isNull);
-    expect(m.sun!['type'], 'sun');
-    expect(m.sun!['position'], [-0.2601, 0.2228, 0.0099]);
-    expect(m.sun!['normal'], [0.5824, 0.0833, 0.8086]);
-    expect(m.sun!['mesh'], 'flexor carpi radialis.r');
-    expect(m.sun!['side'], 'right');
-    expect(m.sunColor, '#EF4444');
+    expect(m.muscleColor, '#3B82F6'); // red muscle → blue
+    expect(m.sun, isNull);
+    expect(m.moon!['type'], 'moon');
+    expect(m.moon!['position'], [-0.2601, 0.2228, 0.0099]);
+    expect(m.moon!['normal'], [0.5824, 0.0833, 0.8086]);
+    expect(m.moon!['mesh'], 'flexor carpi radialis.r');
+    expect(m.moon!['side'], 'right');
+    expect(m.moonColor, '#818CF8'); // red Sun → indigo Moon
+    expect(set.markers.single['type'], 'moon');
     expect(set.markers, hasLength(1));
     expect(set.muscleHighlights.map((h) => h['meshes']), [
       ['Extensor digiti minimi.r'],
@@ -71,7 +75,7 @@ void main() {
     expect(set.padLabels.single.muscleName, 'Flexor carpi radialis (Right)');
   });
 
-  test('a Sun + Moon pair moves across with the same colours', () {
+  test('a Sun + Moon pair moves across with the same pad colours', () {
     final set = CoachSet(id: 's', name: 'S', muscles: [
       CoachMuscle(
         muscleId: 'sol',
@@ -90,6 +94,8 @@ void main() {
     expect((m.moon!['position'] as List).first, -0.12);
     expect(m.sunColor, '#818CF8');
     expect(m.moonColor, '#EF4444');
+    expect(m.sun!['type'], 'sun');
+    expect(m.muscleColor, '#3B82F6'); // the muscle still swaps red → blue
     expect(set.markers, hasLength(2));
   });
 
@@ -136,5 +142,62 @@ void main() {
     expect(identical(mirroredSets(sets, mirror: false), sets), isTrue);
     expect(mirroredSets(sets, mirror: true).single.muscles.single.muscleName,
         'Extensor digiti minimi (Right)');
+  });
+
+  // Lower Back · Option 3 (QA 2026-12-15): the Sun muscle has no side in
+  // the data, the Moon muscle does. Mirror moved only the Moon.
+  Map<String, dynamic> bare(String type, double x) => {
+        'id': '${type}_bare',
+        'type': type,
+        'position': [x, 0.9, -0.12],
+        'normal': [0.0, 0.0, -1.0],
+      };
+
+  test('a muscle with no side takes it from its pad and flips', () {
+    final set = CoachSet(id: 'lb', name: 'Option 3', muscles: [
+      CoachMuscle(
+          muscleId: 'lat',
+          muscleName: 'Latissimus dorsi',
+          sun: bare('sun', 0.06)),
+      CoachMuscle(
+          muscleId: 'gm',
+          muscleName: 'Gluteus maximus (Left)',
+          muscleColor: '#3B82F6',
+          moon: bare('moon', 0.09)),
+    ]);
+    final lat = set.muscles.first;
+    expect(lat.bodySide, 'left');
+    // normal view lights the left one only, not both sides
+    expect(set.muscleHighlights.first['name'], 'Latissimus dorsi (Left)');
+
+    final m = set.mirrored();
+    expect(m.muscles.map((x) => x.muscleName),
+        ['Latissimus dorsi (Right)', 'Gluteus maximus (Right)']);
+    expect(m.muscleHighlights.first['name'], 'Latissimus dorsi (Right)');
+    // as on the web: the colours swap, the Sun on the back becomes a Moon
+    // and the Moon on the glute becomes a Sun
+    final mLat = m.muscles.first, glute = m.muscles.last;
+    expect(mLat.muscleColor, '#3B82F6');
+    expect(glute.muscleColor, '#EF4444');
+    expect(mLat.sun, isNull);
+    expect(mLat.moon!['position'], [-0.06, 0.9, -0.12]);
+    expect(glute.moon, isNull);
+    expect(glute.sun!['position'], [-0.09, 0.9, -0.12]);
+  });
+
+  test('a pad on the midline keeps its muscle in place', () {
+    final set = CoachSet(id: 'c', name: 'C', muscles: [
+      CoachMuscle(
+          muscleId: 'es',
+          muscleName: 'Erector spinae',
+          sun: bare('sun', 0.005)),
+      CoachMuscle(
+          muscleId: 'gm',
+          muscleName: 'Gluteus maximus (Left)',
+          moon: bare('moon', 0.09)),
+    ]);
+    expect(set.muscles.first.bodySide, isNull);
+    expect(set.muscleHighlights.first['name'], 'Erector spinae');
+    expect(set.mirrored().muscles.first.muscleName, 'Erector spinae');
   });
 }

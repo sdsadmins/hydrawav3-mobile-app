@@ -88,7 +88,7 @@ void main() {
     testWidgets('header + explainer, register form ($tag)', (tester) async {
       await pump(tester, size, _inactive);
       expect(find.text('Player hand-off'), findsOneWidget);
-      expect(find.text('Tyreek Hall · device lease'), findsOneWidget);
+      expect(find.text('Tyreek Hall · unit rental'), findsOneWidget);
       expect(find.text('What a lease does'), findsOneWidget);
       expect(find.text('Client mode'), findsOneWidget);
       expect(find.textContaining('so Tyreek Hall can take it home'),

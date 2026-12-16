@@ -531,17 +531,6 @@ class _SessionSetupScreenState extends ConsumerState<SessionSetupScreen> {
                   children: [
                     // Client / Guest selector (web parity).
                     const ClientSelectionSection(),
-                    // Guided vs Quick Start is offered in Client mode too —
-                    // picking a client no longer forces the body-part /
-                    // assessment steps.
-                    const _SessionTypeCards(),
-                    // Guided mode shows a SUMMARY of the assessment plus a way
-                    // into it. The wizard itself is now its own full screen
-                    // (`/guided-assessment`) — a body stage and a per-area
-                    // protractor don't fit in a card inside a scrolling setup
-                    // form, and it used to duplicate the Generate button here.
-                    if (ref.watch(sessionTypeProvider) == SessionType.guided)
-                      const _GuidedAssessmentSummary(),
                     Text(
                       'Configure each device individually',
                       style: TextStyle(
@@ -904,12 +893,8 @@ class _SessionSetupScreenState extends ConsumerState<SessionSetupScreen> {
                                     ),
                                 ];
 
-                                // Thread Client/Guest + Guided Assessment so the
-                                // synced intake carries clientId + real fields.
-                                // Client sessions always run the Guided
-                                // Assessment (Quick Start is Guest-only), so
-                                // capture intake in Client mode OR when a Guest
-                                // chose Guided.
+                                // Thread client context and captured intake
+                                // fields into session sync.
                                 final sessionType =
                                     ref.read(sessionTypeProvider);
                                 final intake =
@@ -1146,99 +1131,6 @@ class _GoalFilterChip extends StatelessWidget {
             fontSize: 12,
             fontWeight: FontWeight.w700,
           ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Guided Assessment vs Quick Start chooser (web parity).
-class _SessionTypeCards extends ConsumerWidget {
-  const _SessionTypeCards();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final type = ref.watch(sessionTypeProvider);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 20),
-      child: Row(
-        children: [
-          Expanded(
-            child: _card(
-              context,
-              active: type == SessionType.guided,
-              icon: Icons.auto_awesome_rounded,
-              title: 'Guided Assessment',
-              subtitle: 'AI intake & report',
-              onTap: () => ref.read(sessionTypeProvider.notifier).state =
-                  SessionType.guided,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: _card(
-              context,
-              active: type == SessionType.quick,
-              icon: Icons.bolt_rounded,
-              title: 'Quick Start',
-              subtitle: 'Skip the intake',
-              onTap: () => ref.read(sessionTypeProvider.notifier).state =
-                  SessionType.quick,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _card(
-    BuildContext context, {
-    required bool active,
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(16),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: active
-              ? ThemeConstants.accent.withValues(alpha: 0.14)
-              : ThemeConstants.surface,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: active ? ThemeConstants.accent : ThemeConstants.border,
-            width: active ? 1.6 : 1,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon,
-                color: active
-                    ? ThemeConstants.accent
-                    : ThemeConstants.textSecondary),
-            const SizedBox(height: 10),
-            Text(
-              title,
-              style: TextStyle(
-                color: ThemeConstants.textPrimary,
-                fontSize: 14,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              subtitle,
-              style: TextStyle(
-                color: ThemeConstants.textSecondary,
-                fontSize: 12,
-              ),
-            ),
-          ],
         ),
       ),
     );
@@ -2185,87 +2077,6 @@ class _ProtocolPlusAdvancedSettingsPanel extends StatelessWidget {
           },
         ),
       ],
-    );
-  }
-}
-
-/// Guided mode's inline summary of the assessment, replacing the old 4-step
-/// wizard that used to render here.
-///
-/// The wizard is now `/guided-assessment` (the spec's `scr-wizard`). This keeps
-/// session setup aware of the assessment — how much is captured, whether a
-/// report can be generated — without owning the flow or duplicating its CTA.
-class _GuidedAssessmentSummary extends ConsumerWidget {
-  const _GuidedAssessmentSummary();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final data = ref.watch(guidedAssessmentProvider);
-    final areas = data.discomfortAreas.length;
-    final ready = data.canGenerateReport;
-
-    final bits = <String>[
-      if (areas > 0) '$areas area${areas == 1 ? '' : 's'}',
-      if (data.romFindings.isNotEmpty) 'ROM captured',
-      if (data.dailyActivities.isNotEmpty) 'activities set',
-      if (data.sleepPosture != null) 'sleep posture',
-      if (data.hardestPosition != null) 'position',
-    ];
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 20),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: ThemeConstants.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: ready ? ThemeConstants.accent : ThemeConstants.border,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Guided Assessment',
-                  style: TextStyle(
-                    color: ThemeConstants.textPrimary,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-              if (ready)
-                Icon(Icons.check_circle_rounded,
-                    size: 18, color: ThemeConstants.accent),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            bits.isEmpty
-                ? 'Not started, five short steps: area of focus, range of '
-                    'motion, daily activities, sleep posture and hardest position.'
-                : bits.join(' · '),
-            style: TextStyle(
-              color: ThemeConstants.textSecondary,
-              fontSize: 12,
-              height: 1.45,
-            ),
-          ),
-          const SizedBox(height: 14),
-          OutlinedButton(
-            onPressed: () => context.push(RoutePaths.guidedAssessment),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: ThemeConstants.accent,
-              side: BorderSide(color: ThemeConstants.accent),
-              padding: const EdgeInsets.symmetric(vertical: 13),
-            ),
-            child: Text(bits.isEmpty ? 'Start assessment' : 'Open assessment'),
-          ),
-        ],
-      ),
     );
   }
 }

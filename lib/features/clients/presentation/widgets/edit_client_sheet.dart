@@ -52,7 +52,6 @@ class _EditClientSheetState extends ConsumerState<_EditClientSheet> {
   late final _age = TextEditingController(
     text: widget.client.age == null ? '' : '${widget.client.age}',
   );
-  late final _phone = TextEditingController(text: widget.client.phone ?? '');
 
   bool _saving = false;
   bool _deleting = false;
@@ -60,7 +59,7 @@ class _EditClientSheetState extends ConsumerState<_EditClientSheet> {
 
   @override
   void dispose() {
-    for (final c in [_name, _nickname, _sport, _jersey, _age, _phone]) {
+    for (final c in [_name, _nickname, _sport, _jersey, _age]) {
       c.dispose();
     }
     super.dispose();
@@ -252,16 +251,10 @@ class _EditClientSheetState extends ConsumerState<_EditClientSheet> {
                           : null;
                     },
                   ),
-                  HwField(
-                    label: 'Phone',
-                    controller: _phone,
-                    hint: '(555) 123-4567',
-                    readOnly: true,
-                  ),
                   Align(
                     alignment: Alignment.centerLeft,
                     child: Text(
-                      "Name and phone can't be changed here yet.",
+                      "The name can't be changed here yet.",
                       style: TextStyle(fontSize: HwType.cap, color: p.ink3),
                     ),
                   ),

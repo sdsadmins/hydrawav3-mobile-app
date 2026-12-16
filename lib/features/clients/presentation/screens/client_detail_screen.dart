@@ -9,7 +9,6 @@ import '../../../../core/theme/widgets/hw_icon.dart';
 import '../../../../core/theme/widgets/hw_primitives.dart';
 import '../../../../core/theme/widgets/hw_tablet.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
-import '../../../ai_report/presentation/widgets/client_reports_section.dart';
 import '../../../history/data/history_repository.dart';
 import '../../../history/domain/session_history_model.dart';
 import '../../../history/presentation/screens/history_list_screen.dart'
@@ -119,46 +118,9 @@ class ClientDetailScreen extends ConsumerWidget {
               ),
               const SizedBox(height: HwSpace.s4),
 
-              // ── AI Mobility Reports ───────────────────────────────────────
-              _Card(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      'AI Mobility Reports',
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
-                        color: p.ink,
-                      ),
-                    ),
-                    ClientReportsSection(clientId: clientId),
-                    const SizedBox(height: 4),
-                    _OutlineButton(
-                      label: 'New Mobility Report',
-                      icon: Icons.star_border_rounded,
-                      onTap: () => _newReport(context, ref, client),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: HwSpace.s3),
-
               // ── device lease → the existing lease screen ─────────────────
               // Only a client without a lease is offered a hand-off; one with
               // a lease sees it (active or still pending) and manages it.
-              _LeaseEntry(
-                client: client,
-                onOpen: () => context.push(
-                  RoutePaths.clientLease,
-                  extra: <String, dynamic>{
-                    'clientId': clientId,
-                    'title': client?.displayName ?? title,
-                  },
-                ),
-              ),
-              const SizedBox(height: HwSpace.s3),
-
               // ── history ───────────────────────────────────────────────────
               _Card(
                 child: Column(
@@ -184,22 +146,13 @@ class ClientDetailScreen extends ConsumerWidget {
     );
   }
 
-  /// "New Mobility Report": the existing guided assessment, for this client.
-  static void _newReport(BuildContext context, WidgetRef ref, Client? client) {
-    if (client != null) {
-      ref.read(sessionClientModeProvider.notifier).state = ClientMode.client;
-      ref.read(selectedClientProvider.notifier).state = client;
-    }
-    context.push(RoutePaths.guidedAssessment);
-  }
-
   static String? _subtitle(Client? c) {
     if (c == null) return null;
     final bits = <String>[
       // The full stored name, under the nickname (profile only).
       if (c.displayName != c.fullName) c.fullName,
       if (c.sport?.isNotEmpty == true) c.sport!,
-      if (c.age != null) '${c.age} yrs',
+      if ((c.age ?? 0) > 0) '${c.age} yrs',
       if (c.gender?.isNotEmpty == true) c.gender!,
     ];
     return bits.isEmpty ? null : bits.join(' · ');
@@ -613,7 +566,7 @@ class _LeaseEntry extends StatelessWidget {
               Icon(Icons.key_rounded, size: 18, color: p.ink2),
               const SizedBox(width: 8),
               Expanded(
-                child: Text('Device lease',
+                child: Text('Unit rental',
                     style: TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.w800,
@@ -641,7 +594,7 @@ class _LeaseEntry extends StatelessWidget {
           ],
           const SizedBox(height: 12),
           _OutlineButton(
-            label: active ? 'Manage lease' : 'Finish hand-off',
+            label: active ? 'Manage rental' : 'Finish hand-off',
             icon: Icons.key_rounded,
             onTap: onOpen,
           ),

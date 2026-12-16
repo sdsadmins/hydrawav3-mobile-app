@@ -127,7 +127,6 @@ void main() {
       'UNITS',
       'SESSION DEFAULTS',
       'SETTINGS & SUPPORT',
-      'COMING ONLINE',
     ]) {
       expect(find.text(heading), findsOneWidget, reason: heading);
     }
@@ -226,12 +225,13 @@ void main() {
       'Business & Educational Resources',
       'START HERE',
       'Buy More Products',
-      'Client Rentals',
     ]) {
       expect(find.text(row), findsOneWidget, reason: row);
     }
-    // Coming online is the one v6 item.
-    expect(find.text('Breath Sync + Endurance Breathing'), findsOneWidget);
+    // Hidden until they are ready: rentals and Coming online.
+    expect(find.text('Client Rentals'), findsNothing);
+    expect(find.text('COMING ONLINE'), findsNothing);
+    expect(find.text('Breath Sync + Endurance Breathing'), findsNothing);
     expect(find.text('Mirror Placements'), findsNothing);
     expect(find.text('Calming Recipes'), findsNothing);
   });

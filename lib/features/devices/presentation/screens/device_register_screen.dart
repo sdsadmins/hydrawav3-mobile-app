@@ -1319,7 +1319,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                                               : ThemeConstants.border,
                                         ),
                                       ),
-                                      child: Text('Auto scan (BLE)',
+                                      child: Text('Scan for units',
                                           style: TextStyle(
                                               fontSize: 13,
                                               fontWeight: FontWeight.w600,
@@ -1851,7 +1851,7 @@ class _State extends ConsumerState<DeviceRegisterScreen> {
                             size: 19, color: p.copperInk),
                         const SizedBox(width: 8),
                         Text(
-                          'Auto scan (BLE)',
+                          'Scan for units',
                           style: TextStyle(
                             fontSize: 15.5,
                             fontWeight: FontWeight.w800,

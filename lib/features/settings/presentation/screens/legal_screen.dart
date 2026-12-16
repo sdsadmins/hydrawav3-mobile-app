@@ -44,10 +44,7 @@ class LegalScreen extends StatelessWidget {
                   children: [
                     const HwEyebrow('Wellness statement'),
                     Text(
-                      'Hydrawav3 is a general wellness & performance '
-                      'platform, not a medical device. Sessions support '
-                      'readiness, recovery, and mobility; they do not treat, '
-                      'cure, or diagnose any condition.',
+                      LegalContent.wellnessStatement,
                       style: TextStyle(
                           fontSize: HwType.sm, height: 1.45, color: p.ink2),
                     ),

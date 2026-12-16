@@ -23,6 +23,7 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, methodsChannelName)
             .setMethodCallHandler { call: MethodCall, result: MethodChannel.Result ->
                 when (call.method) {
+                    "getAndroidSdkInt" -> result.success(Build.VERSION.SDK_INT)
                     "requestNotificationPermission" -> {
                         android.util.Log.d("MAIN_ACTIVITY", "requestNotificationPermission called")
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

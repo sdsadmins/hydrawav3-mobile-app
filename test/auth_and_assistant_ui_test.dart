@@ -58,13 +58,14 @@ void main() {
   for (final size in [const Size(320, 760), const Size(834, 1112)]) {
     final tag = size.width > 600 ? 'tablet' : 'phone';
 
-    testWidgets('login: v6 card, same logo + BETA, same checks ($tag)',
+    testWidgets('login: v6 card, same logo, no BETA, same checks ($tag)',
         (tester) async {
       await sized(tester, size);
       await tester.pumpWidget(
           const ProviderScope(child: MaterialApp(home: LoginScreen())));
       await tester.pump(const Duration(seconds: 1));
-      expect(find.text('BETA'), findsOneWidget);
+      // no BETA badge: the stores reject apps marked beta
+      expect(find.text('BETA'), findsNothing);
       expect(find.text('Practitioner sign in'), findsOneWidget);
       expect(find.text('Username'), findsOneWidget);
       expect(find.text('Password'), findsOneWidget);

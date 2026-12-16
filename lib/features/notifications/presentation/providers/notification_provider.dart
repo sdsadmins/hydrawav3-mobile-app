@@ -7,8 +7,8 @@ import '../../domain/app_notification.dart';
 
 /// The current user's notifications (newest first).
 ///
-/// Live refresh: when an AI report finishes generating, the server emits a
-/// `credits:update` on the /payments socket (same trigger the web uses). The
+/// Live refresh: when account credits change, the server emits a
+/// `credits:update` on the /payments socket. The
 /// [tokenBalanceProvider] already listens to that socket, so re-watching it
 /// here refetches notifications the moment the new one lands — no extra socket.
 final notificationsProvider =
@@ -16,7 +16,9 @@ final notificationsProvider =
   ref.watch(tokenBalanceProvider);
   final userId = await ref.read(secureStorageProvider).getUserId();
   if (userId == null || userId.isEmpty) return const <AppNotification>[];
-  return ref.read(notificationRemoteSourceProvider).getNotifications(userId);
+  final notifications =
+      await ref.read(notificationRemoteSourceProvider).getNotifications(userId);
+  return notifications.where((n) => !n.isReportRelated).toList();
 });
 
 /// Unread count for the AI-screen bell badge.

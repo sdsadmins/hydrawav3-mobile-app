@@ -121,7 +121,7 @@ List<Product> comparePlanProducts(
   return [current, ...paid];
 }
 
-/// Real usage for the org's current plan — session time, AI reports, device
+/// Real usage for the org's current plan — session time, tokens, unit
 /// limit — same data and math as the token badge's sheet (`_PlanBody`), laid
 /// out full-page.
 class _CurrentPlanCard extends ConsumerWidget {
@@ -139,7 +139,6 @@ class _CurrentPlanCard extends ConsumerWidget {
     final p = RefPalette.of(context);
     final org = ref.watch(authStateProvider).selectedOrgName;
     final seconds = plan?.sessionDurationSeconds;
-    final reports = plan?.aiReportsAvailable;
     final devices = plan?.deviceLimit;
 
     final left = tokens ?? plan?.remainingTokens;
@@ -148,7 +147,6 @@ class _CurrentPlanCard extends ConsumerWidget {
         ? (left / total).clamp(0.0, 1.0).toDouble()
         : null;
     final secondsTotal = plan?.totalForGrant(seconds, grant);
-    final reportsTotal = plan?.totalForGrant(reports, grant);
 
     return HwCard(
       decoration: BoxDecoration(
@@ -206,15 +204,7 @@ class _CurrentPlanCard extends ConsumerWidget {
               ),
               Expanded(
                 child: _UsageStat(
-                  label: reportsTotal != null && reports != null
-                      ? 'AI reports (of ${reportsTotal.round()})'
-                      : 'AI reports left',
-                  value: reports?.toString() ?? '--',
-                ),
-              ),
-              Expanded(
-                child: _UsageStat(
-                  label: 'Devices',
+                  label: 'Units',
                   value: devices == null
                       ? '--'
                       : (devices == 0 ? 'Unlimited' : '$devices'),
@@ -370,11 +360,10 @@ class _ProductCard extends StatelessWidget {
               ),
             ],
           ),
-          if (product.description != null &&
-              product.description!.isNotEmpty) ...[
+          if (_displayableProductDescription(product.description) != null) ...[
             const SizedBox(height: 4),
             Text(
-              product.description!,
+              _displayableProductDescription(product.description)!,
               style: TextStyle(fontSize: HwType.eyebrow, color: p.ink3),
             ),
           ],
@@ -385,9 +374,9 @@ class _ProductCard extends StatelessWidget {
               style: TextStyle(fontSize: HwType.eyebrow, color: p.ink2),
             ),
           ],
-          if (product.features.isNotEmpty) ...[
+          if (_displayableProductFeatures(product.features).isNotEmpty) ...[
             const SizedBox(height: HwSpace.s2),
-            for (final feature in product.features)
+            for (final feature in _displayableProductFeatures(product.features))
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Row(
@@ -422,6 +411,31 @@ class _ProductCard extends StatelessWidget {
     );
   }
 }
+
+String? _displayableProductDescription(String? description) {
+  final value = description?.trim();
+  if (value == null || value.isEmpty || _mentionsRemovedReportFeature(value)) {
+    return null;
+  }
+  return _normalizePlanCopy(value);
+}
+
+List<String> _displayableProductFeatures(List<String> features) => features
+    .where((feature) => !_mentionsRemovedReportFeature(feature))
+    .map(_normalizePlanCopy)
+    .toList(growable: false);
+
+bool _mentionsRemovedReportFeature(String value) =>
+    RegExp(r'\breports?\b|kinetic[ -]chain|mobility report',
+            caseSensitive: false)
+        .hasMatch(value);
+
+String _normalizePlanCopy(String value) => value
+    .replaceAll(RegExp(r'\bpatients?\b', caseSensitive: false), 'clients')
+    .replaceAll(RegExp(r'\bdevice operation\b', caseSensitive: false), 'units')
+    .replaceAll(RegExp(r'\bdevices?\b', caseSensitive: false), 'units')
+    .replaceAll(RegExp(r'\bmultiple practitioner\b', caseSensitive: false),
+        'multiple practitioners');
 
 /// US storefront only: opens the website's plan page, signed in, to buy
 /// tokens or change plan. New credits reach the app through the live balance

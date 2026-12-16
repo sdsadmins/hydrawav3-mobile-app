@@ -748,7 +748,6 @@ class _ContextChips extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final rentals = _RentalsChip.state(ref);
     final sports = _isSportsOrg(ref);
     return Padding(
       // v7 `.v51-hdrchips`: 4px under the topbar, 14px over the first card.
@@ -756,10 +755,6 @@ class _ContextChips extends ConsumerWidget {
       child: Row(
         children: [
           const Expanded(child: HubSlideIn(startMs: 260, child: _OrgChip())),
-          if (rentals.show) ...[
-            const SizedBox(width: 6),
-            HubPop(startMs: 360, child: _RentalsChip(count: rentals.count)),
-          ],
           if (sports) ...[
             const SizedBox(width: 6),
             const HubPop(startMs: 400, child: _GameDayChip()),

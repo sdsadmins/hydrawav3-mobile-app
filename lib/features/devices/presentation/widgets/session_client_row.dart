@@ -31,7 +31,7 @@ String sessionClientSubline(Client c) {
   ];
   if (bits.isNotEmpty) return bits.join(' · ');
   final b = <String>[
-    if (c.age != null) '${c.age} yrs',
+    if ((c.age ?? 0) > 0) '${c.age} yrs',
     if (c.gender != null && c.gender!.trim().isNotEmpty) c.gender!,
   ];
   return b.isEmpty ? 'Client' : b.join(' · ');

@@ -23,9 +23,9 @@ class LocalNotificationService {
   bool _initialized = false;
 
   static const _bleChannelId = 'ble_out_of_range';
-  static const _bleChannelName = 'Device out of range';
+  static const _bleChannelName = 'Unit out of range';
   static const _bleChannelDescription =
-      'Alerts when a Hydrawave device goes out of Bluetooth range while a '
+      'Alerts when a Hydrawav3 unit goes out of Bluetooth range while a '
       'stacked protocol run is waiting to switch to the next protocol.';
   static const _outOfRangeNotificationId = 481001;
 
@@ -54,20 +54,36 @@ class LocalNotificationService {
         importance: Importance.high,
         playSound: true,
       ));
-      await android?.requestNotificationsPermission();
-    } else if (Platform.isIOS) {
-      await _plugin
-          .resolvePlatformSpecificImplementation<
-              IOSFlutterLocalNotificationsPlugin>()
-          ?.requestPermissions(alert: true, badge: true, sound: true);
     }
+  }
+
+  bool _asked = false;
+
+  /// Asks for notification permission the first time one is needed (a
+  /// session starting), never at launch. Once per app run.
+  Future<void> askPermissionOnce() async {
+    if (_asked || !_initialized || kIsWeb) return;
+    _asked = true;
+    try {
+      if (Platform.isAndroid) {
+        await _plugin
+            .resolvePlatformSpecificImplementation<
+                AndroidFlutterLocalNotificationsPlugin>()
+            ?.requestNotificationsPermission();
+      } else if (Platform.isIOS) {
+        await _plugin
+            .resolvePlatformSpecificImplementation<
+                IOSFlutterLocalNotificationsPlugin>()
+            ?.requestPermissions(alert: true, badge: true, sound: true);
+      }
+    } catch (_) {}
   }
 
   /// Fires exactly once per disconnect episode — call only at the moment a
   /// stacked-protocol device is confirmed out of range and about to hold the
   /// switch to its next protocol, not on every BLE blip.
   Future<void> notifyDeviceOutOfRangeBeforeNextProtocol({
-    String deviceLabel = 'Your Hydrawave device',
+    String deviceLabel = 'Your Hydrawav3 unit',
   }) =>
       _showOutOfRange(
         '$deviceLabel is out of Bluetooth range, so the next protocol in '
@@ -84,7 +100,7 @@ class LocalNotificationService {
   /// widget lifecycle) is still alive — which the foreground service keeps
   /// true even with the screen off.
   Future<void> notifyDeviceOutOfRange({
-    String deviceLabel = 'Your Hydrawave device',
+    String deviceLabel = 'Your Hydrawav3 unit',
   }) =>
       _showOutOfRange(
         '$deviceLabel lost its Bluetooth connection. Move it closer to '
@@ -107,7 +123,7 @@ class LocalNotificationService {
       playSound: true,
       styleInformation: BigTextStyleInformation(
         body,
-        contentTitle: 'Device out of range',
+        contentTitle: 'Unit out of range',
       ),
     );
     const iosDetails = DarwinNotificationDetails(
@@ -119,7 +135,7 @@ class LocalNotificationService {
     // time, whichever device/case triggered it most recently.
     await _plugin.show(
       id: _outOfRangeNotificationId,
-      title: 'Device out of range',
+      title: 'Unit out of range',
       body: body,
       notificationDetails:
           NotificationDetails(android: androidDetails, iOS: iosDetails),

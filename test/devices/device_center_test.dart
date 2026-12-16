@@ -129,7 +129,8 @@ void main() {
       await pump(tester, size);
       expect(find.text('Unit Center'), findsOneWidget);
       expect(find.text('1 of 2 connected · Gulf Coast Tarpons'), findsOneWidget);
-      expect(find.text('Auto scan (BLE)'), findsOneWidget);
+      expect(find.text('Scan for units'), findsWidgets);
+      expect(find.text('Auto scan (BLE)'), findsNothing);
       expect(find.text('Ready'), findsOneWidget);
       expect(find.text('Not connected'), findsNWidgets(2)); // line + pill
       expect(find.text('fw 1.50'), findsOneWidget);

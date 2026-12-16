@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'package:uuid/uuid.dart';
 
+import '../../../core/services/local_notification_service.dart';
 import '../../../core/constants/api_endpoints.dart';
 import '../../../core/network/dio_client.dart';
 import '../../../core/router/route_names.dart';
@@ -2066,6 +2067,8 @@ Future<void> launchSession(
   SessionCoachRun? sessionCoach,
 }) async {
   if (selections.isEmpty) return;
+  // First moment a notification may be needed (unit out of range).
+  unawaited(LocalNotificationService.instance.askPermissionOnce());
   final controller = ref.read(protocolPlusControllerProvider);
   final transportEnum =
       transport == 'wifi' ? SessionTransport.wifi : SessionTransport.ble;

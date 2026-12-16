@@ -135,7 +135,7 @@ class _ClientSessionScreenState extends ConsumerState<ClientSessionScreen> {
                       fontWeight: FontWeight.w800)),
               const SizedBox(height: 4),
               Text(
-                'Connect your device, choose what to treat, and start your '
+                'Connect your unit, choose what to support, and start your '
                 'at-home session.',
                 style: TextStyle(
                     color: ThemeConstants.textSecondary, fontSize: 13),
@@ -278,7 +278,7 @@ class _ClientSessionScreenState extends ConsumerState<ClientSessionScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('2. What would you like to treat?',
+          Text('2. What would you like to support?',
               style: TextStyle(
                   color: ThemeConstants.textPrimary,
                   fontWeight: FontWeight.w800)),

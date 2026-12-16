@@ -99,9 +99,9 @@ void main() {
       expect(find.text('AI Reports'), findsNothing); // hidden, as in v7
       expect(find.text('Search clients'), findsOneWidget);
       expect(find.text('Malik Carter'), findsOneWidget);
-      // the lease shows on the row: green when active, amber when pending
-      expect(find.text('Lease active'), findsOneWidget);
-      expect(find.text('Lease pending'), findsOneWidget);
+      // the rental shows on the row: green when active, amber when pending
+      expect(find.text('Rental active'), findsOneWidget);
+      expect(find.text('Rental pending'), findsOneWidget);
       // Layout is only meaningful with the real font: the test's default
       // font draws every glyph a full em wide, which overflows the header.
       final err = tester.takeException();

@@ -18,6 +18,11 @@ class LegalContent {
   static const String effectiveDate = 'May 26, 2026';
   static const String lastUpdated = 'May 26, 2026';
   static const String supportUrl = 'https://www.hydrawav3.com/help-center';
+  static const String wellnessStatement =
+      'Hydrawav3 is a general wellness platform that supports readiness, '
+      'mobility and recovery. Its hardware is a general wellness product, not '
+      'a medical device, and makes no claims to diagnose, treat, cure or prevent '
+      'any condition. Not a substitute for licensed clinical care.';
 
   static const List<InfoSheetSection> privacyPolicySections = [
     InfoSheetSection(

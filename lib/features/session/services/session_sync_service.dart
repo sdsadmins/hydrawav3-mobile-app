@@ -17,7 +17,7 @@ class InsufficientTokensException implements Exception {
   final String message;
   const InsufficientTokensException([
     this.message =
-        'Insufficient tokens. Please top up your subscription to start a session.',
+        'Not enough credits. Please top up your subscription to start a session.',
   ]);
   @override
   String toString() => message;

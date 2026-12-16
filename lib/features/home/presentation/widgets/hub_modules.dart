@@ -200,7 +200,7 @@ const Map<HubModule, HubModuleMeta> kHubModuleMeta = {
   HubModule.gameprep: HubModuleMeta('Game Prep', HwIcons.target),
   HubModule.usage: HubModuleMeta('Usage Statistics', HwIcons.chart),
   HubModule.learn: HubModuleMeta('Learn About Protocols', HwIcons.book),
-  HubModule.lease: HubModuleMeta('Lease a Unit', HwIcons.home2),
+  HubModule.lease: HubModuleMeta('Rent a Unit', HwIcons.home2),
 };
 
 const Map<HubSize, String> kHubSizeCaption = {
@@ -3763,13 +3763,8 @@ Future<void> _showAthleteFocus(
                   _ReadinessTrend(values: readiness.trend, dark: dark),
                   const SizedBox(height: 6),
                   Text(
-                    readiness.trend.length < 2
-                        ? "$first's first check-in. The line builds as more "
-                            'sessions are checked in. Wellness insight, not a '
-                            'medical measurement.'
-                        : "$first's readiness across recent days. Higher is "
-                            'better. Wellness insight, not a medical '
-                            'measurement.',
+                    'How they felt after recent sessions, from their '
+                    'check-ins. Wellness insight, not a medical measurement.',
                     style: TextStyle(fontSize: 12, height: 1.4, color: p.ink3),
                   ),
                 ],
@@ -4165,14 +4160,8 @@ List<_Bucket> _series(List<PulseCheck> all, UsageWindow w) {
   }
 }
 
-/// Whole hours from 10 up, otherwise one decimal ("3.5", "2" not "2.0").
-String _hoursLabel(double h) {
-  if (h >= 10) return '${h.round()}';
-  final tenths = (h * 10).round();
-  return tenths % 10 == 0
-      ? '${tenths ~/ 10}'
-      : (tenths / 10).toStringAsFixed(1);
-}
+String _creditsUsedLabel(double? credits) =>
+    credits == null ? '--' : credits.round().toString();
 
 class HubUsage extends ConsumerWidget {
   final HubSize size;
@@ -4182,6 +4171,12 @@ class HubUsage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final stats = ref.watch(hubStatsProvider).valueOrNull ?? const HubStats();
     final win = ref.watch(usageWindowProvider);
+    final plan = ref.watch(currentPlanProvider).valueOrNull;
+    final grant = ref.watch(planTokenGrantProvider).valueOrNull;
+    final remaining = ref.watch(tokenBalanceProvider) ?? plan?.remainingTokens;
+    final creditsUsed = grant == null || remaining == null
+        ? null
+        : (grant - remaining).clamp(0.0, grant).toDouble();
     final pending = ref
         .watch(pendingOutcomesProvider)
         .where((e) => e.answers == null)
@@ -4197,9 +4192,9 @@ class HubUsage extends ConsumerWidget {
             // v7.3 LG-polish rewrites "N% improvement" to "N% said they felt
             // better" everywhere, this line included.
             sc.pct != null
-                ? '${sc.pct}% said they felt better score'
+                ? '${sc.pct}% of clients reported feeling better'
                 : 'No checks yet',
-        sub: '${win.label} · ${_hoursLabel(stats.hoursUsed)} h used',
+        sub: '${win.label} · ${_creditsUsedLabel(creditsUsed)} credits used',
         actions: [_PillAction('Details', onTap: openHistory)],
       );
     }
@@ -4230,12 +4225,7 @@ class HubUsage extends ConsumerWidget {
                       index: 0,
                       child: _StatTile(
                         big: Text.rich(TextSpan(children: [
-                          TextSpan(text: _hoursLabel(stats.hoursUsed)),
-                          const TextSpan(
-                            text: ' h',
-                            style: TextStyle(
-                                fontSize: 13, fontWeight: FontWeight.w700),
-                          ),
+                          TextSpan(text: _creditsUsedLabel(creditsUsed)),
                         ])),
                         label: 'Credits used',
                         sub: _plural(stats.sessionsTotal, 'completed session'),
@@ -4309,7 +4299,7 @@ class _ScoreBlock extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'AVERAGE IMPROVEMENT SCORE',
+          'HOW CLIENTS FELT AFTER SESSIONS',
           style: TextStyle(
             fontSize: HwType.cap,
             fontWeight: FontWeight.w700,
@@ -5375,7 +5365,7 @@ class HubLease extends ConsumerWidget {
 
     if (size == HubSize.small) {
       return _SmallRow(
-        label: 'Lease a Unit',
+        label: 'Rent a Unit',
         icon: HwIcons.home2,
         title: 'Send a unit home',
         sub: status,
@@ -5386,7 +5376,7 @@ class HubLease extends ConsumerWidget {
     if (size == HubSize.medium) {
       return _Section(
         surface: _Surface.lease,
-        title: 'Lease a Unit',
+        title: 'Rent a Unit',
         icon: HwIcons.home2,
         helper: 'Keep recovery going between visits',
         linkLabel: 'Leases',
@@ -5448,7 +5438,7 @@ class HubLease extends ConsumerWidget {
 
     return _Section(
       surface: _Surface.lease,
-      title: 'Lease a Unit',
+      title: 'Rent a Unit',
       icon: HwIcons.home2,
       helper: 'Keep recovery going between visits',
       linkLabel: 'Leases',
@@ -5495,7 +5485,7 @@ class HubLease extends ConsumerWidget {
           Row(
             children: [
               _PrimaryButton(
-                label: 'Lease a unit',
+                label: 'Rent a unit',
                 onTap: openLeases,
                 expand: false,
                 arrow: true,

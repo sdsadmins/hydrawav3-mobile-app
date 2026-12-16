@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/constants/api_endpoints.dart';
 import '../../../../core/constants/app_constants.dart';
+import '../../../../core/constants/legal_content.dart';
 import '../../../../core/network/dio_client.dart';
 import '../../../../core/router/route_names.dart';
 import '../../../../core/storage/preferences.dart';
@@ -47,8 +48,7 @@ import '../widgets/account_sheets.dart';
 import '../../../tour/app_tour.dart' show startAppTourFrom, startPageTour, tourKey;
 import '../widgets/org_sheets.dart';
 
-/// Rows v7 took off More: AI Hub, History, the Labs & insights group (Measure
-/// Breath, AI Mobility Report, Game Day, This Week, Last Session), Rental
+/// Rows v7 took off More: AI Hub, History, selected Labs & insights, Rental
 /// Economics and the Readiness Score switch. Set true to bring them back.
 const _kShowRowsV7Dropped = false;
 
@@ -224,10 +224,8 @@ class SettingsScreen extends ConsumerWidget {
                     const SizedBox(height: HwSpace.s5),
                     const _SupportSection(),
                     const SizedBox(height: HwSpace.s5),
-                    const _ComingOnlineSection(),
                     const SizedBox(height: HwSpace.s5),
-                    _BrandFooter(
-                        onVersionTap: () => _showReleaseNotes(context)),
+                    const _BrandFooter(),
                     const SizedBox(height: HwSpace.s4),
                     _DangerButton(
                       icon: null,
@@ -338,64 +336,6 @@ class SettingsScreen extends ConsumerWidget {
   // Sheets
   // -------------------------------------------------------------------------
 
-  void _showReleaseNotes(BuildContext context) {
-    final p = RefPalette.of(context);
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (context) => FractionallySizedBox(
-        heightFactor: 0.8,
-        child: Container(
-          decoration: BoxDecoration(
-            color: p.card,
-            borderRadius:
-                const BorderRadius.vertical(top: Radius.circular(HwRadius.xl)),
-          ),
-          child: Column(
-            children: [
-              const _SheetHandle(),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Release notes',
-                      style: TextStyle(
-                        fontSize: HwType.xl,
-                        fontWeight: FontWeight.w700,
-                        color: p.ink,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Version ${AppConstants.appVersion}',
-                      style: TextStyle(fontSize: HwType.base, color: p.ink2),
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  child: Text(
-                    AppConstants.releaseNotes,
-                    style: TextStyle(
-                        fontSize: HwType.sm, height: 1.6, color: p.ink2),
-                  ),
-                ),
-              ),
-              const Padding(
-                padding: EdgeInsets.fromLTRB(20, 16, 20, 20),
-                child: _SheetCloseButton(),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1336,7 +1276,7 @@ class _LibrarySection extends ConsumerWidget {
           _MoreRow(
             icon: HwIcons.bot,
             title: 'AI Hub',
-            subtitle: 'Chat, reports & guided assessment',
+            subtitle: 'Chat about protocols and recovery',
             onTap: () => context.push(RoutePaths.ai),
           ),
           if (_kShowRowsV7Dropped)
@@ -1390,8 +1330,6 @@ class _ResourcesSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = RefPalette.of(context);
-    final clients = ref.watch(clientListProvider).valueOrNull;
-    final leases = clients?.where((c) => c.isLeaseActive).length;
     final seen = ref.watch(_learnSeenProvider);
 
     return Column(
@@ -1471,16 +1409,6 @@ class _ResourcesSection extends ConsumerWidget {
             subtitle: 'Payback, margins & ROI of renting units',
             onTap: () => _openLink(context, _economics),
           ),
-          _MoreRow(
-            icon: HwIcons.chart,
-            material: Icons.attach_money_rounded,
-            title: 'Client Rentals',
-            subtitle: leases == null
-                ? 'Units you place with your clients'
-                : '$leases active rental${leases == 1 ? '' : 's'} · '
-                    'units you place with your clients',
-            onTap: () => context.go(RoutePaths.users),
-          ),
         ]),
       ],
     );
@@ -1536,13 +1464,6 @@ class _LabsSection extends ConsumerWidget {
             title: 'Labs · Measure Breath',
             subtitle: 'Experimental 60-second breath readiness read',
             onTap: () => _showBreathSheet(context),
-          ),
-          _MoreRow(
-            icon: HwIcons.star,
-            material: Icons.auto_awesome_outlined,
-            title: 'AI Mobility Report',
-            subtitle: 'Map your whole kinetic chain · 3–5 min',
-            onTap: () => _showMobilitySheet(context),
           ),
           if (gamePrep)
             _MoreRow(
@@ -1787,94 +1708,6 @@ class _LabsSection extends ConsumerWidget {
                 'medical measurement.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 11.5, color: p.ink3),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  // ── AI Mobility Report (`hubMobilityCard`) ──────────────────────────────
-  void _showMobilitySheet(BuildContext context) {
-    showPlanSheet<void>(
-      context,
-      title: 'AI Mobility Report',
-      builder: (ctx) {
-        final p = RefPalette.of(ctx);
-        final body = TextStyle(fontSize: 14, height: 1.55, color: p.ink2);
-        final bold = TextStyle(fontWeight: FontWeight.w700, color: p.ink);
-        return SingleChildScrollView(
-          padding: const EdgeInsets.only(bottom: 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Center(
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: p.copper,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: const Text(
-                    '✦ AI MOBILITY REPORT',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 1.1,
-                      color: Color(0xFF2B1D12),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'Uncover your full mobility picture',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 19,
-                  fontWeight: FontWeight.w800,
-                  height: 1.25,
-                  color: p.ink,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text.rich(
-                TextSpan(style: body, children: [
-                  const TextSpan(
-                      text: 'A first-of-its-kind AI assessment maps your '),
-                  TextSpan(text: 'whole kinetic chain', style: bold),
-                  const TextSpan(
-                      text: ', links every area you flagged, and reveals '
-                          'mobility patterns you\'ve '),
-                  TextSpan(
-                      text: 'never been able to see or understand before',
-                      style: bold),
-                  const TextSpan(text: ' — with '),
-                  TextSpan(
-                      text: 'personalized at-home exercises', style: bold),
-                  const TextSpan(text: ' and advisor insights.'),
-                ]),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 18),
-              PlanPrimaryButton(
-                label: '▶  Generate my AI report',
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  context.push(RoutePaths.guidedAssessment);
-                },
-              ),
-              const SizedBox(height: 10),
-              Text(
-                'Takes ~3–5 minutes · goes far beyond the instant report',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: p.ink3,
-                ),
               ),
             ],
           ),
@@ -2441,7 +2274,7 @@ class _SupportSection extends ConsumerWidget {
           _MoreRow(
             icon: HwIcons.bell,
             title: 'Notifications',
-            subtitle: 'Session, rental & report alerts',
+            subtitle: 'Session and rental alerts',
             trailing: unread > 0
                 ? HwPill('$unread new', tone: HwPillTone.low)
                 : HwIcon(HwIcons.chev, size: 18, color: p.ink3),
@@ -2516,8 +2349,7 @@ class _ComingOnlineSection extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 class _BrandFooter extends StatelessWidget {
-  final VoidCallback onVersionTap;
-  const _BrandFooter({required this.onVersionTap});
+  const _BrandFooter();
 
   @override
   Widget build(BuildContext context) {
@@ -2525,7 +2357,6 @@ class _BrandFooter extends StatelessWidget {
     final dark = Theme.of(context).brightness == Brightness.dark;
 
     return HwCard(
-      onTap: onVersionTap,
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 20),
       child: Column(
         children: [
@@ -2539,28 +2370,12 @@ class _BrandFooter extends StatelessWidget {
             ),
           ),
           const SizedBox(height: HwSpace.s3),
-          Text(
-            'Performance-First. Recovery-Next.',
-            style: TextStyle(
-              fontSize: HwType.md,
-              fontWeight: FontWeight.w600,
-              color: p.copperInk,
-            ),
-          ),
-          const SizedBox(height: HwSpace.s1),
-          Text(
-            'Reminding people the body has the power to heal itself.',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: HwType.md, height: 1.4, color: p.ink2),
-          ),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: HwSpace.s3),
             child: Divider(height: 1, color: p.divider),
           ),
           Text(
-            'Wellness & performance platform, not a medical device. Sessions '
-            'support readiness, recovery, and mobility; they do not treat, '
-            'cure, or diagnose.',
+            LegalContent.wellnessStatement,
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: HwType.md, height: 1.4, color: p.ink2),
           ),

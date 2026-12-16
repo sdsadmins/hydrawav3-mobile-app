@@ -29,7 +29,7 @@ class PlayersSection extends ConsumerWidget {
   /// Clinic client subline — age · gender · nickname.
   static String _clientSubline(Client c) {
     final bits = <String>[
-      if (c.age != null) '${c.age} yrs',
+      if ((c.age ?? 0) > 0) '${c.age} yrs',
       if (c.gender != null && c.gender!.trim().isNotEmpty) c.gender!,
       if (c.nickname != null && c.nickname!.trim().isNotEmpty) c.nickname!,
     ];

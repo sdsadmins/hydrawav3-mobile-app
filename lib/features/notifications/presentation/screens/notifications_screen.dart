@@ -92,8 +92,7 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
                 data: (items) => items.isEmpty
                     ? HwCard(
                         child: Text(
-                          'Nothing yet. Session, lease and report events '
-                          'will land here.',
+                          'Nothing yet. Session and rental events will land here.',
                           style: TextStyle(
                               fontSize: HwType.sm, height: 1.45, color: p.ink2),
                         ),
@@ -122,8 +121,7 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
               ),
               const SizedBox(height: HwSpace.s3),
               Text(
-                'Quiet by design — only session, lease, report, and fleet '
-                'events.',
+                'Quiet by design: only session and unit alerts.',
                 textAlign: TextAlign.center,
                 style:
                     TextStyle(fontSize: HwType.cap, height: 1.4, color: p.ink3),
@@ -207,17 +205,8 @@ class _NotifRow extends StatelessWidget {
   final AppNotification notification;
   const _NotifRow(this.notification);
 
-  /// "AI Report Generated with Malik Carter" → "AI report ready" /
-  /// "Malik Carter · report generated", the prototype's short wording.
   (String, String?) get _text {
-    const lead = 'AI Report Generated with ';
     final t = notification.title.trim();
-    if (t.startsWith(lead) && t.length > lead.length) {
-      return (
-        'AI report ready',
-        '${t.substring(lead.length).trim()} · report generated'
-      );
-    }
     final m = notification.message.trim();
     return (t, m.isEmpty ? null : m);
   }

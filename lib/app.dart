@@ -43,7 +43,10 @@ class HydrawavApp extends ConsumerWidget {
       // just while SessionScreen itself is mounted.
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context).copyWith(
-          textScaler: TextScaler.linear(textScale),
+          textScaler: TextScaler.linear(
+            (MediaQuery.textScalerOf(context).scale(100) / 100 * textScale)
+                .clamp(0.8, 2.0),
+          ),
         ),
         // Update required / maintenance (server mobile-app-config) cover
         // everything below them.

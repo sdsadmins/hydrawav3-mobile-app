@@ -76,7 +76,7 @@ class ClientLeaseScreen extends ConsumerWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        name.isEmpty ? 'Device lease' : '$name · device lease',
+                        name.isEmpty ? 'Unit rental' : '$name · unit rental',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 13, color: p.ink3),

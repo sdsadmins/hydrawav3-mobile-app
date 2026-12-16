@@ -73,11 +73,13 @@ void main() {
     expect(find.text('Session time left'), findsOneWidget);
     expect(find.text('10 h'), findsOneWidget);
     expect(find.text('30 of 40 device-hours used · 6 units'), findsOneWidget);
-    expect(find.text('Full Mobility Reports left'), findsOneWidget);
-    expect(find.text('75 of 100 AI reports used this period'), findsOneWidget);
+    // AI reports are out of the app
+    expect(find.text('Full Mobility Reports left'), findsNothing);
+    expect(find.textContaining('AI reports'), findsNothing);
     expect(find.text('Full plan & usage'), findsOneWidget);
 
-    expect(find.byType(HwBar), findsNWidgets(2));
+    // session time only: the AI reports bar is gone
+    expect(find.byType(HwBar), findsOneWidget);
     expect(find.text('Session credits'), findsNothing);
   });
 

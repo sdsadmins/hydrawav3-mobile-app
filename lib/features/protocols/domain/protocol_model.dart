@@ -1,5 +1,38 @@
 import 'dart:math';
 
+String plainProtocolName(String value) {
+  var name = value.trim();
+  name = name.replaceFirst(
+    RegExp(r'^(?:[A-Za-z]{1,8}\d+[A-Za-z]?|\d+)\s*[.)]\s*'),
+    '',
+  );
+  name = name.replaceAll(RegExp(r'(/\s*)\d+\.\s*'), r'$1');
+  return name.trim();
+}
+
+String displayGoalName(String value) {
+  final name = value.trim();
+  final key = name.toLowerCase();
+  if (key.contains('recovery') || key.contains('restore')) {
+    return 'Recovery & Restoration';
+  }
+  if (key.contains('performance') || key.contains('prime')) {
+    return 'Performance & Readiness';
+  }
+  if (key.contains('relax') || key.contains('unwind') ||
+      key.contains('calm') || key.contains('balance')) {
+    return 'Calm & Balance';
+  }
+  if (key.contains('comfort') || key.contains('mobility') ||
+      key.contains('body map')) {
+    return 'Comfort & Mobility';
+  }
+  if (key.contains('vitality') || key.contains('glow')) {
+    return 'Vitality & Glow';
+  }
+  return name;
+}
+
 /// One preset answer option for a post-session question: the answer text plus
 /// its admin-assigned [rank] (1–5). The backend stores options as objects
 /// (`answers: [{answer, rank}]`) and REQUIRES the rank back on the submitted
@@ -136,7 +169,7 @@ class Protocol {
 
     return Protocol(
       id: data['_id'] as String? ?? data['id'] as String? ?? '',
-      templateName: data['template_name'] as String? ?? '',
+      templateName: plainProtocolName(data['template_name'] as String? ?? ''),
       goalTagName: _parseGoalTagName(data),
       sessions: data['sessions'] as int? ?? 1,
       cycles: (data['cycles'] as List<dynamic>?)
@@ -219,14 +252,14 @@ class Protocol {
   static String? _parseGoalTagName(Map<String, dynamic> json) {
     final directGoalTagName = json['goalTagName'] ?? json['goal_tag_name'];
     if (directGoalTagName is String && directGoalTagName.trim().isNotEmpty) {
-      return directGoalTagName.trim();
+      return displayGoalName(directGoalTagName.trim());
     }
 
     final rawGoalTag = json['goalTag'] ?? json['goal_tag'];
     if (rawGoalTag is Map<String, dynamic>) {
       final name = rawGoalTag['name'];
       if (name is String && name.trim().isNotEmpty) {
-        return name.trim();
+        return displayGoalName(name.trim());
       }
     }
 
@@ -386,8 +419,10 @@ class ProtocolSelectionOption {
 
     return ProtocolSelectionOption(
       id: data['_id'] as String? ?? data['id'] as String? ?? '',
-      templateName: data['template_name'] as String? ?? '',
-      goalTagName: data['goalTagName'] as String?,
+      templateName: plainProtocolName(data['template_name'] as String? ?? ''),
+      goalTagName: data['goalTagName'] is String
+          ? displayGoalName(data['goalTagName'] as String)
+          : null,
       durationSeconds: (data['duration'] as num?)?.toInt(),
       active: data['active'] as bool? ?? true,
     );
@@ -415,7 +450,7 @@ class GoalTagOption {
 
     return GoalTagOption(
       id: data['_id'] as String? ?? data['id'] as String? ?? '',
-      name: data['name'] as String? ?? '',
+      name: displayGoalName(data['name'] as String? ?? ''),
       isActive: data['isActive'] as bool? ?? true,
     );
   }

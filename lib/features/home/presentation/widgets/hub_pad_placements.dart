@@ -113,8 +113,10 @@ class _PadOption {
 
   String label(String area) {
     final n = set.name.trim();
-    if (n.isEmpty || RegExp(r'^set\s*\d+$', caseSensitive: false).hasMatch(n)) {
-      return index == 0 ? area : 'Option ${index + 1}';
+    // "Set 2" / "Option 2" from the server would repeat the option number
+    if (n.isEmpty ||
+        RegExp(r'^(set|option)\s*\d+$', caseSensitive: false).hasMatch(n)) {
+      return area;
     }
     return n;
   }

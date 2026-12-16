@@ -24,8 +24,7 @@ import '../widgets/new_client_sheet.dart';
 enum _UsersTab { users, history }
 
 /// The org roster (`GET clients`), v7 Clients page: who has had a session today
-/// and who has not — plus the Session History list as the second segment. A
-/// client's AI reports are on their profile.
+/// and who has not — plus the Session History list as the second segment.
 class UsersScreen extends ConsumerStatefulWidget {
   const UsersScreen({super.key});
 
@@ -200,10 +199,10 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
       case _UsersTab.users:
         return clients.when(
           loading: () => const Center(child: CircularProgressIndicator()),
-          error: (e, _) => _Empty(
+          error: (_, __) => _Empty(
             palette: p,
             title: 'Couldn\'t load clients',
-            subtitle: 'Pull down to retry. ($e)',
+            subtitle: 'Check your connection, then pull down to retry.',
             onRetry: () => ref.invalidate(clientListProvider),
           ),
           data: (all) => _roster(p, university, all),
@@ -431,7 +430,7 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
     }
     if (university) return 'Player';
     final bits = <String>[
-      if (c.age != null) '${c.age} yrs',
+      if ((c.age ?? 0) > 0) '${c.age} yrs',
       if ((c.gender ?? '').trim().isNotEmpty) c.gender!,
     ];
     return bits.isEmpty ? 'Client' : bits.join(' · ');
@@ -1108,7 +1107,7 @@ class _LeaseBadge extends StatelessWidget {
     final p = palette;
     final fg = active ? p.good : p.mid;
     return Semantics(
-      label: active ? 'Lease active' : 'Lease pending',
+      label: active ? 'Rental active' : 'Rental pending',
       child: Container(
         margin: const EdgeInsets.only(top: 1),
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
@@ -1122,7 +1121,7 @@ class _LeaseBadge extends StatelessWidget {
             Icon(Icons.key_rounded, size: 12, color: fg),
             const SizedBox(width: 3),
             Text(
-              active ? 'Lease active' : 'Lease pending',
+              active ? 'Rental active' : 'Rental pending',
               style: TextStyle(
                   fontSize: 11, fontWeight: FontWeight.w700, color: fg),
             ),

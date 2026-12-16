@@ -475,8 +475,8 @@ const List<_TourStep> _kProSteps = [
   ),
   _TourStep(
     title: 'More',
-    body: 'Your organization, team and rosters live here, with Unit Center, '
-        'Client Rentals and your plan. Replay this tour from More any time.',
+    body: 'Your organization, team and rosters live here, with Unit Center and '
+        'your plan. Replay this tour from More any time.',
     route: RoutePaths.settings,
     tab: 4,
     targets: ['more.org'],

@@ -55,30 +55,4 @@ class AppConstants {
   static String get buildNumber => AppConfigStore.appBuild.isNotEmpty
       ? AppConfigStore.appBuild
       : '18';
-  static const String releaseNotes = '''
-Version 1.0.4
-- Fixed an issue on iOS where switching exercises in Protocol Plus could incorrectly show a connected device as out of range
-- Selecting "Both" during a Guided Assessment now correctly shows pads on both sides of the body
-- Improved 3D muscle highlighting accuracy on the pad placement viewer
-- Improved the reliability of the Locate Device feature
-- Recently used protocols now show the full protocol name
-- Various bug fixes and stability improvements
-Version 1.0.3
-- Your plan details now correctly show remaining session minutes
-- Advanced settings: hot & cold intensity now matches the web app
-- Various bug fixes and stability improvements
-Version 1.0.2
-- Account sign-up now opens securely inside the app
-- The app now opens in light theme by default
-- Refreshed app icon and a larger, centered logo on the home screen
-- Session notifications now show while running in the background
-- Improved background session reliability
-- Bug fixes and stability improvements
-Version 1.0.1
-- Bug fixes and performance improvements
-- Enhanced user interface
-- Improved device connectivity
-Version 1.0.0
-- Initial release
-  ''';
 }

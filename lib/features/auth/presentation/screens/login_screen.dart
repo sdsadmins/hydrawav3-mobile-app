@@ -105,7 +105,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              /// Logo — same size and BETA badge as before.
+              /// Logo.
               AnimatedEntrance(
                 child: Center(
                   child: SizedBox(
@@ -125,37 +125,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 height: 120,
                                 fit: BoxFit.contain,
                               ),
-                        Positioned(
-                          top: 6,
-                          right: 0,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: ThemeConstants.accent,
-                              borderRadius: BorderRadius.circular(12),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: ThemeConstants.accent
-                                      .withValues(alpha: 0.3),
-                                  blurRadius: 8,
-                                  offset: const Offset(0, 2),
-                                ),
-                              ],
-                            ),
-                            child: const Text(
-                              'BETA',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 1.2,
-                              ),
-                            ),
-                          ),
-                        ),
                       ],
                     ),
                   ),

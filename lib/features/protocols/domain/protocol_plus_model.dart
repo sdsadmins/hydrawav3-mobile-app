@@ -60,7 +60,7 @@ class ProtocolPlus {
 
     return ProtocolPlus(
       id: data['_id']?.toString() ?? data['id']?.toString() ?? '',
-      templateName: data['template_name'] as String? ?? '',
+      templateName: plainProtocolName(data['template_name'] as String? ?? ''),
       description: data['description'] as String? ?? '',
       delay: (data['delay'] as num?)?.toInt() ?? 0,
       totalDuration: (data['totalDuration'] as num?)?.toInt() ?? 0,

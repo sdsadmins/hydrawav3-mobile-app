@@ -206,8 +206,9 @@ void main() {
       expect(find.text('Last 8 weeks'), findsOneWidget);
       expect(find.text('Now'), findsOneWidget);
       expect(find.text('avg / week'), findsNothing);
-      // tap this week's bar → its Monday–Sunday range and count
-      final now = DateTime.now();
+      // tap the bar of the session's week → its Monday–Sunday range and
+      // count (two days ago: last week on a Monday or Tuesday)
+      final now = DateTime.now().subtract(const Duration(days: 2));
       final mon = DateTime(now.year, now.month, now.day)
           .subtract(Duration(days: now.weekday - 1));
       final sun = mon.add(const Duration(days: 6));
