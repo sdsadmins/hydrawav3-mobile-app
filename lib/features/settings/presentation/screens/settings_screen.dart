@@ -44,6 +44,8 @@ import '../../../practitioners/presentation/org_team_sheet.dart';
 import '../../../presets/presentation/providers/preset_provider.dart';
 import '../../../splash/presentation/screens/splash_screen.dart';
 import '../../../protocols/presentation/providers/protocol_provider.dart';
+import '../widgets/sounds_alerts_sheet.dart';
+import '../../../../core/services/chime_service.dart';
 import '../widgets/account_sheets.dart';
 import '../../../tour/app_tour.dart' show startAppTourFrom, startPageTour, tourKey;
 import '../widgets/org_sheets.dart';
@@ -499,9 +501,6 @@ class _RoleCard extends ConsumerWidget {
 // 2 · Your organizations
 // ---------------------------------------------------------------------------
 
-String _fmtCredits(double v) =>
-    v == v.roundToDouble() ? v.round().toString() : v.toStringAsFixed(1);
-
 /// v7 `LA-more`: one card for the organization in use, with Switch and Team.
 /// Every other organization is behind Switch.
 class _OrganizationsSection extends ConsumerWidget {
@@ -589,7 +588,7 @@ void _openTeam(BuildContext context, WidgetRef ref, String orgId, String name) {
     context,
     orgId: orgId,
     orgName: name,
-    creditsLeft: tokens == null ? null : _fmtCredits(tokens),
+    creditsLeft: tokens == null ? null : '${tokens.round()}',
     planName: active ? ref.read(currentPlanProvider).valueOrNull?.name : null,
   );
 }
@@ -1214,7 +1213,7 @@ class _PlanSection extends ConsumerWidget {
     final parts = <String>[
       if (plan != null) plan.name,
       if (price != null) price,
-      if (tokens != null) '${_fmtCredits(tokens)} credits left',
+      if (tokens != null) '${tokens.round()} credits left',
     ];
 
     return Column(
@@ -2244,6 +2243,7 @@ class _SupportSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final p = RefPalette.of(context);
     final unread = ref.watch(unreadNotificationCountProvider);
+    final sound = ref.watch(soundPrefsProvider);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2257,6 +2257,14 @@ class _SupportSection extends ConsumerWidget {
             title: 'Replay the app tour',
             subtitle: 'The ten things you will use most · 2 min',
             onTap: () => startAppTourFrom(context),
+          ),
+          // F-47: Sounds & alerts, just above Edit profile (prototype).
+          _MoreRow(
+            icon: HwIcons.bell,
+            material: Icons.volume_up_rounded,
+            title: 'Sounds & alerts',
+            subtitle: soundsAlertsSummary(sound),
+            onTap: () => showSoundsAlertsSheet(context),
           ),
           _MoreRow(
             icon: HwIcons.guest,

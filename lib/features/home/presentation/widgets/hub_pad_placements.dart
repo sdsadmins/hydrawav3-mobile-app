@@ -472,6 +472,7 @@ class _HubPadPlacementsState extends ConsumerState<HubPadPlacements> {
                         muscleHighlights: o.shown.muscleHighlights,
                         lightStage: true,
                         showViewSwitch: false,
+                        viewKey: '${area.id}|$goal|${o.index}',
                       ),
                     ),
                   ),

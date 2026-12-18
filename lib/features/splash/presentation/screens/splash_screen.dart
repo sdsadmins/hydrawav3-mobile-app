@@ -11,8 +11,8 @@ final splashHoldProvider = StateProvider<bool>((ref) => true);
 /// How long the splash shows at minimum (v6 `renderSplash`: 1.5s).
 const kSplashMinimum = Duration(milliseconds: 1500);
 
-/// v6 launch screen: the navy hero gradient, the white wordmark, the
-/// "Performance-First. Recovery-Next." line and three pulsing dots. Shown at
+/// v6 launch screen: the navy hero gradient, the white wordmark and three
+/// pulsing dots (the tagline was removed on QA's 16 Dec list). Shown at
 /// app start and after Sign out.
 class SplashScreen extends ConsumerStatefulWidget {
   const SplashScreen({super.key});
@@ -68,7 +68,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
         ),
         child: SizedBox.expand(
           child: Semantics(
-            label: 'Hydrawav3. Performance-First. Recovery-Next. Loading',
+            label: 'Hydrawav3. Loading',
             child: ExcludeSemantics(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -77,16 +77,6 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                     'assets/images/White_Hydrawav3_Logo.png',
                     height: 40,
                     fit: BoxFit.contain,
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Performance-First. Recovery-Next.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 13,
-                      letterSpacing: .2,
-                      color: Color(0xFFDDCABF),
-                    ),
                   ),
                   const SizedBox(height: 28),
                   AnimatedBuilder(

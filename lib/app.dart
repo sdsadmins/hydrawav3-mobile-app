@@ -43,9 +43,11 @@ class HydrawavApp extends ConsumerWidget {
       // just while SessionScreen itself is mounted.
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context).copyWith(
-          textScaler: TextScaler.linear(
-            (MediaQuery.textScalerOf(context).scale(100) / 100 * textScale)
-                .clamp(0.8, 2.0),
+          // The phone's own text size (Android 14+ scales big text less, so
+          // it can't be read off one size) times the in-app text size.
+          textScaler: _AppTextScaler(
+            MediaQuery.textScalerOf(context),
+            textScale,
           ),
         ),
         // Update required / maintenance (server mobile-app-config) cover
@@ -69,4 +71,31 @@ class _AppScrollBehavior extends MaterialScrollBehavior {
   ScrollPhysics getScrollPhysics(BuildContext context) {
     return const ClampingScrollPhysics();
   }
+}
+
+/// The system [TextScaler] multiplied by the in-app text size, kept between
+/// 0.8x and 2x of the original font size.
+class _AppTextScaler extends TextScaler {
+  final TextScaler base;
+  final double factor;
+  const _AppTextScaler(this.base, this.factor);
+
+  @override
+  double scale(double fontSize) {
+    final v = base.scale(fontSize) * factor;
+    return v.clamp(fontSize * 0.8, fontSize * 2.0).toDouble();
+  }
+
+  @override
+  // ignore: deprecated_member_use
+  double get textScaleFactor =>
+      // ignore: deprecated_member_use
+      (base.textScaleFactor * factor).clamp(0.8, 2.0).toDouble();
+
+  @override
+  bool operator ==(Object other) =>
+      other is _AppTextScaler && other.base == base && other.factor == factor;
+
+  @override
+  int get hashCode => Object.hash(base, factor);
 }

@@ -42,7 +42,7 @@ class LegalContent {
         'Account and profile information such as your name, username, email address, phone number, organization, country, state, date of birth, and other profile details you choose to provide.',
         'Device and connection information such as device identifiers, device names, Bluetooth connection information, MAC addresses, pairing details, and device status information.',
         'Session and usage information such as selected protocols, device assignments, session duration, session history, comfort ratings, notes, presets, intake-related records, and similar usage data needed to provide app functionality.',
-        'Permissions-related information for Bluetooth and nearby devices to discover, connect to, and communicate with compatible Hydra devices. Location permission may be requested on certain devices or operating systems solely to support Bluetooth scanning and device connectivity. We do not use location for advertising or location tracking.',
+        'Permissions-related information for Bluetooth and nearby devices to discover, connect to, and communicate with compatible Hydrawav3 units. Location permission may be requested on certain devices or operating systems solely to support Bluetooth scanning and device connectivity. We do not use location for advertising or location tracking.',
       ],
     ),
     InfoSheetSection(
@@ -141,7 +141,7 @@ class LegalContent {
       heading: '4. Health and Safety',
       paragraphs: [
         'The App supports wellness-related workflows and device connectivity, but it is not an emergency service.',
-        'You should follow manufacturer guidance, device labeling, and applicable safety instructions when using any connected Hydra device.',
+        'You should follow manufacturer guidance, device labeling, and applicable safety instructions when using any connected Hydrawav3 unit.',
       ],
     ),
     InfoSheetSection(
@@ -188,7 +188,7 @@ class LegalContent {
     InfoSheetSection(
       heading: 'Permissions',
       bullets: [
-        'Bluetooth and nearby-device access are used to discover and communicate with compatible Hydra devices.',
+        'Bluetooth and nearby-device access are used to discover and communicate with compatible Hydrawav3 units.',
         'Some Android devices may request location permission only because the operating system requires it for Bluetooth scanning.',
         'You can review and revoke permissions in your device settings at any time.',
       ],
@@ -220,7 +220,7 @@ class LegalContent {
     InfoSheetSection(
       heading: '3D Anatomy Model',
       paragraphs: [
-        'The 3D muscle model used in the Kinetic Chain viewer is Z-Anatomy (licensed under CC BY-SA 4.0), adapted from BodyParts3D, © The Database Center for Life Science (DBCLS) (licensed under CC BY-SA 2.1 Japan). The model has been modified for use in this app.',
+        'The 3D muscle model used in the 3D body viewer is Z-Anatomy (licensed under CC BY-SA 4.0), adapted from BodyParts3D, © The Database Center for Life Science (DBCLS) (licensed under CC BY-SA 2.1 Japan). The model has been modified for use in this app.',
       ],
       bullets: [
         'Z-Anatomy, CC BY-SA 4.0',

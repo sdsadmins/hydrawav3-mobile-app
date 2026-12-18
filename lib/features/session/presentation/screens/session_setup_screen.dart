@@ -532,7 +532,7 @@ class _SessionSetupScreenState extends ConsumerState<SessionSetupScreen> {
                     // Client / Guest selector (web parity).
                     const ClientSelectionSection(),
                     Text(
-                      'Configure each device individually',
+                      'Set up each unit on its own',
                       style: TextStyle(
                         color: ThemeConstants.textSecondary,
                         fontSize: 13,
@@ -699,7 +699,7 @@ class _SessionSetupScreenState extends ConsumerState<SessionSetupScreen> {
                             if (!isIncluded) ...[
                               const SizedBox(height: 4),
                               Text(
-                                'This device will not be used in this session.',
+                                'This unit will not be used in this session.',
                                 style: TextStyle(
                                     color: ThemeConstants.textSecondary),
                               ),
@@ -846,7 +846,7 @@ class _SessionSetupScreenState extends ConsumerState<SessionSetupScreen> {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
                                     content: Text(
-                                      'Cannot start session. Devices already in use: ${conflictingDevices.join(", ")}',
+                                      'Cannot start the session. Units already in use: ${conflictingDevices.join(", ")}',
                                     ),
                                     backgroundColor: ThemeConstants.error,
                                   ),
@@ -1667,7 +1667,7 @@ class _AdvancedSettingsPanel extends ConsumerWidget {
         if (isMulti && settings.startDelay > 0) ...[
           const SizedBox(height: 6),
           Text(
-            'Delay which device?',
+            'Delay which unit?',
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w800,
@@ -2019,7 +2019,7 @@ class _ProtocolPlusAdvancedSettingsPanel extends StatelessWidget {
         Text(
           // Applies to the FIRST sub-protocol only: the pad waits this many
           // seconds before it begins, and the whole run is that much longer.
-          'The device waits this long before the first protocol starts.',
+          'The unit waits this long before the first protocol starts.',
           style: TextStyle(
             fontSize: 11,
             color: ThemeConstants.textTertiary,

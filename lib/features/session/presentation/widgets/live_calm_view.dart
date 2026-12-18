@@ -342,16 +342,24 @@ class _CalmCell extends StatelessWidget {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            _mmss(unit.remaining),
-                            style: TextStyle(
-                              fontSize: timeSize,
-                              fontWeight: FontWeight.w300,
-                              height: 1,
-                              color: ink,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures()
-                              ],
+                          // Always one line ("30:44", never "30:4" / "4"):
+                          // shrinks instead of wrapping when the ring is
+                          // narrow or the phone's text is large.
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              _mmss(unit.remaining),
+                              maxLines: 1,
+                              softWrap: false,
+                              style: TextStyle(
+                                fontSize: timeSize,
+                                fontWeight: FontWeight.w300,
+                                height: 1,
+                                color: ink,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures()
+                                ],
+                              ),
                             ),
                           ),
                           const SizedBox(height: 6),

@@ -81,18 +81,22 @@ List<_ProtoGroup> _goalGroups(List<Protocol> all, List<GoalTagOption> tags,
     if (names.isEmpty) {
       byGoal.putIfAbsent('Other', () => []).add(pr);
     } else {
-      for (final g in names) {
-        byGoal.putIfAbsent(g, () => []).add(pr);
+      // Two server goals can share one display name ("Comfort & Mobility"):
+      // a protocol in both is listed once.
+      for (final g in names.toSet()) {
+        final list = byGoal.putIfAbsent(g, () => []);
+        if (!list.any((x) => x.id == pr.id)) list.add(pr);
       }
     }
   }
-  final order = [
+  // A Set, so a goal whose name two tags share is listed once.
+  final order = <String>{
     for (final t in tags)
       if (byGoal.containsKey(t.name.trim())) t.name.trim(),
     for (final g in byGoal.keys)
       if (g != 'Other' && !tags.any((t) => t.name.trim() == g)) g,
     if (byGoal.containsKey('Other')) 'Other',
-  ];
+  };
   return [
     for (final g in order)
       _ProtoGroup('goal:$g', g, _protoCount(byGoal[g]!.length), byGoal[g]!),

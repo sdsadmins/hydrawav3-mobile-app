@@ -52,7 +52,6 @@ class AppConstants {
   static String get appVersion => AppConfigStore.appVersion.isNotEmpty
       ? AppConfigStore.appVersion
       : '1.0.11';
-  static String get buildNumber => AppConfigStore.appBuild.isNotEmpty
-      ? AppConfigStore.appBuild
-      : '18';
+  static String get buildNumber =>
+      AppConfigStore.appBuild.isNotEmpty ? AppConfigStore.appBuild : '19';
 }

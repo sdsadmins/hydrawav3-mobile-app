@@ -137,7 +137,7 @@ void main() {
       ),
     ));
     await tester.pump();
-    expect(find.text('Performance-First. Recovery-Next.'), findsOneWidget);
+    expect(find.text('Performance-First. Recovery-Next.'), findsNothing);
     expect(wref.read(splashHoldProvider), isTrue);
     await tester.pump(const Duration(milliseconds: 1600));
     expect(wref.read(splashHoldProvider), isFalse);

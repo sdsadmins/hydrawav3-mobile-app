@@ -72,7 +72,7 @@ void main() {
     expect(find.text('Pro Team · Enterprise'), findsOneWidget);
     expect(find.text('Session time left'), findsOneWidget);
     expect(find.text('10 h'), findsOneWidget);
-    expect(find.text('30 of 40 device-hours used · 6 units'), findsOneWidget);
+    expect(find.text('30 of 40 unit-hours used · 6 units'), findsOneWidget);
     // AI reports are out of the app
     expect(find.text('Full Mobility Reports left'), findsNothing);
     expect(find.textContaining('AI reports'), findsNothing);
@@ -101,7 +101,7 @@ void main() {
     expect(find.text('10 h'), findsOneWidget);
     // Never a fabricated denominator.
     expect(find.byType(HwBar), findsNothing);
-    expect(find.textContaining('device-hours used'), findsNothing);
+    expect(find.textContaining('unit-hours used'), findsNothing);
   });
 
   testWidgets('pay-as-you-go shows the balance, grant and bar', (tester) async {

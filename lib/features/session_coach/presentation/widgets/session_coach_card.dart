@@ -405,8 +405,8 @@ class _SessionCoachCardState extends ConsumerState<SessionCoachCard> {
             ? 'Last session applied to $appliedNow of $available '
                 '${available == 1 ? 'set' : 'sets'}. Ready to start.'
             : available == 0
-                ? 'Connect the devices from their last session to repeat it.'
-                : 'Couldn’t apply the last session to connected devices. '
+                ? 'Connect the units from their last session to repeat it.'
+                : 'Couldn’t apply the last session to connected units. '
                     'Check the connection and try again.'),
         duration: const Duration(seconds: 3),
       ));
@@ -1453,7 +1453,7 @@ class _SessionCoachCardState extends ConsumerState<SessionCoachCard> {
                           style: TextStyle(fontSize: 12.5, color: p.ink3))
                       : _Select<String>(
                           value: unit?.id,
-                          hint: 'Choose a device',
+                          hint: 'Choose a unit',
                           fill: card2,
                           items: [
                             for (final u in widget.units)
@@ -2784,7 +2784,7 @@ class _DelayJoint extends StatelessWidget {
             // `.sw2`
             Semantics(
               button: true,
-              label: 'Swap the devices on these two sets',
+              label: 'Swap the units on these two sets',
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: onSwap,

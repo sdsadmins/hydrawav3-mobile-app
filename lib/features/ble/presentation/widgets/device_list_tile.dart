@@ -22,7 +22,7 @@ class BleDeviceListTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final device = scanResult.device;
     final name =
-        device.platformName.isNotEmpty ? device.platformName : 'Unknown Device';
+        device.platformName.isNotEmpty ? device.platformName : 'Unknown unit';
     final isConnected = status == BleConnectionStatus.connected;
     final isConnecting = status == BleConnectionStatus.connecting;
 

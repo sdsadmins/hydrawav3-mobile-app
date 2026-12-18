@@ -184,7 +184,7 @@ class BackgroundSessionRuntime extends StateNotifier<BackgroundSessionState> {
         'startedAtEpochMs': snapshot.startedAtEpochMs,
         'deviceIds': snapshot.deviceIds,
         'deviceNames': snapshot.deviceIds
-            .map((id) => 'Device ${id.substring(id.length - 4)}')
+            .map((id) => 'Unit ${id.substring(id.length - 4)}')
             .toList(),
         'protocolName': snapshot.protocolName,
       });

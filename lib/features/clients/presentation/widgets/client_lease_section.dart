@@ -284,7 +284,7 @@ class _ClientLeaseSectionState extends ConsumerState<ClientLeaseSection> {
 
   Widget _inactiveCard(LeaseFlowState flow) {
     return _sectionCard(
-      title: 'Device Lease',
+      title: 'Unit rental',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -307,7 +307,7 @@ class _ClientLeaseSectionState extends ConsumerState<ClientLeaseSection> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _label('Device MAC'),
+          _label('Unit MAC'),
           TextField(
             controller: _macCtrl,
             enabled: !flow.busy,
@@ -387,23 +387,23 @@ class _ClientLeaseSectionState extends ConsumerState<ClientLeaseSection> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Connect to the matching device over Bluetooth to load this '
-              'lease ID onto it.',
+          Text('Connect to the matching unit over Bluetooth to load this '
+              'rental ID onto it.',
               style: TextStyle(color: RefPalette.of(context).ink2)),
           const SizedBox(height: 14),
           _readonlyRow('Lease ID', client.leaseId ?? '--', copyable: true),
           const SizedBox(height: 10),
-          _readonlyRow('Device MAC', client.macAddress ?? '--'),
+          _readonlyRow('Unit MAC', client.macAddress ?? '--'),
           const SizedBox(height: 16),
           _primaryButton(
             icon: Icons.bluetooth_connected_rounded,
-            label: 'Load Lease ID to Device',
+            label: 'Load rental ID to unit',
             onPressed: flow.busy ? null : _loadToDevice,
           ),
           const SizedBox(height: 8),
           _outlineButton(
             icon: Icons.edit_rounded,
-            label: 'Change device / re-enter details',
+            label: 'Change unit / re-enter details',
             onPressed: flow.busy
                 ? null
                 : () => _openRegisterForm(mac: client.macAddress),
@@ -428,7 +428,7 @@ class _ClientLeaseSectionState extends ConsumerState<ClientLeaseSection> {
           ],
           _readonlyRow('Lease ID', client.leaseId ?? '--', copyable: true),
           const SizedBox(height: 10),
-          _readonlyRow('Device MAC', client.macAddress ?? '--'),
+          _readonlyRow('Unit MAC', client.macAddress ?? '--'),
           const SizedBox(height: 16),
           if (_resetMode) ...[
             _label('New Password'),
@@ -830,8 +830,8 @@ class _DevicePickerSheetState extends ConsumerState<_DevicePickerSheet> {
                           const SizedBox(height: 12),
                           Text(
                               _hydraOnly
-                                  ? 'Scanning for Hydrawav devices…'
-                                  : 'Scanning for devices…',
+                                  ? 'Scanning for Hydrawav3 units…'
+                                  : 'Scanning for units…',
                               style: TextStyle(color: p.ink2)),
                         ],
                       ),
@@ -844,7 +844,7 @@ class _DevicePickerSheetState extends ConsumerState<_DevicePickerSheet> {
                       final r = results[i];
                       final rawName = _nameOf(r);
                       final name =
-                          rawName.isEmpty ? 'Unknown device' : rawName;
+                          rawName.isEmpty ? 'Unknown unit' : rawName;
                       // Already-connected units are folded in with rssi 0.
                       final connected = r.rssi == 0;
                       return _UnitRow(

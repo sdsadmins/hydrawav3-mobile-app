@@ -260,7 +260,7 @@ void main() {
     ]);
     expect(find.text('Main admin'), findsOneWidget);
     expect(find.text('Full control across every organization'), findsOneWidget);
-    expect(find.text('27.5 credits left'), findsOneWidget);
+    expect(find.text('28 credits left'), findsOneWidget);
     expect(find.text('Team'), findsOneWidget);
     // Signed in, the screen's history/stat reads start retry timers; let
     // them run out before the test ends.

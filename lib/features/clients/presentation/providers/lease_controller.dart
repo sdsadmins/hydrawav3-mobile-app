@@ -13,7 +13,7 @@ class LeaseFlowState {
   final bool busy;
 
   /// Human-readable progress line shown while [busy] (e.g. "Connecting to
-  /// device…", "Loading lease to device…"). Null when idle.
+  /// device…", "Loading rental to unit…"). Null when idle.
   final String? step;
 
   /// Last error message, shown until the next action starts. Null when clear.
@@ -89,7 +89,7 @@ class LeaseController extends StateNotifier<LeaseFlowState> {
       return null;
     }
 
-    state = state.copyWith(busy: true, error: null, step: 'Connecting to device…');
+    state = state.copyWith(busy: true, error: null, step: 'Connecting to unit…');
     // Only a link WE opened may be closed again — the picker now offers
     // already-connected units, and tearing down a link the practitioner
     // established elsewhere (a paired unit, a device staged for a session)
@@ -99,12 +99,12 @@ class LeaseController extends StateNotifier<LeaseFlowState> {
     try {
       final connected = await _ble.connectDevice(device, cachePairedDevice: false);
       if (!connected) {
-        state = state.copyWith(busy: false, error: 'Could not connect to the device.');
+        state = state.copyWith(busy: false, error: 'Could not connect to the unit.');
         return null;
       }
       didConnect = !wasConnected;
 
-      state = state.copyWith(busy: true, step: 'Loading lease to device…');
+      state = state.copyWith(busy: true, step: 'Loading rental to unit…');
       final acked = await _commands.setLeaseId(
         device.remoteId.str,
         leaseId,
@@ -113,7 +113,7 @@ class LeaseController extends StateNotifier<LeaseFlowState> {
       if (!acked) {
         state = state.copyWith(
           busy: false,
-          error: 'Device did not confirm it accepted the lease ID.',
+          error: 'The unit did not confirm it accepted the rental ID.',
         );
         return null;
       }
@@ -144,7 +144,7 @@ class LeaseController extends StateNotifier<LeaseFlowState> {
   }) async {
     final leaseId = client.leaseId ?? '';
 
-    state = state.copyWith(busy: true, error: null, step: 'Connecting to device…');
+    state = state.copyWith(busy: true, error: null, step: 'Connecting to unit…');
     // Only a link WE opened may be closed again — the picker now offers
     // already-connected units, and tearing down a link the practitioner
     // established elsewhere (a paired unit, a device staged for a session)
@@ -154,12 +154,12 @@ class LeaseController extends StateNotifier<LeaseFlowState> {
     try {
       final connected = await _ble.connectDevice(device, cachePairedDevice: false);
       if (!connected) {
-        state = state.copyWith(busy: false, error: 'Could not connect to the device.');
+        state = state.copyWith(busy: false, error: 'Could not connect to the unit.');
         return null;
       }
       didConnect = !wasConnected;
 
-      state = state.copyWith(busy: true, step: 'Clearing lease on device…');
+      state = state.copyWith(busy: true, step: 'Clearing rental on unit…');
       final acked = await _commands.clearLeaseId(
         device.remoteId.str,
         leaseId,
@@ -168,7 +168,7 @@ class LeaseController extends StateNotifier<LeaseFlowState> {
       if (!acked) {
         state = state.copyWith(
           busy: false,
-          error: 'Device did not confirm the lease was cleared.',
+          error: 'The unit did not confirm the rental was cleared.',
         );
         return null;
       }
@@ -209,7 +209,7 @@ class LeaseController extends StateNotifier<LeaseFlowState> {
   /// frames (via `resolveHardwareMac`), which is the same value the web reads.
   /// Returns null (and sets an error) if it can't be resolved.
   Future<String?> readDeviceMac(BluetoothDevice device) async {
-    state = state.copyWith(busy: true, error: null, step: 'Reading device…');
+    state = state.copyWith(busy: true, error: null, step: 'Reading unit…');
     // Only a link WE opened may be closed again — the picker now offers
     // already-connected units, and tearing down a link the practitioner
     // established elsewhere (a paired unit, a device staged for a session)
@@ -219,7 +219,7 @@ class LeaseController extends StateNotifier<LeaseFlowState> {
     try {
       final connected = await _ble.connectDevice(device, cachePairedDevice: false);
       if (!connected) {
-        state = state.copyWith(busy: false, error: 'Could not connect to the device.');
+        state = state.copyWith(busy: false, error: 'Could not connect to the unit.');
         return null;
       }
       didConnect = !wasConnected;
@@ -227,7 +227,7 @@ class LeaseController extends StateNotifier<LeaseFlowState> {
       if (mac == null) {
         state = state.copyWith(
           busy: false,
-          error: 'Could not read the device MAC. Reconnect and try again.',
+          error: 'Could not read the unit MAC. Reconnect and try again.',
         );
         return null;
       }

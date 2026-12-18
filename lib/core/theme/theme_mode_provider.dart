@@ -16,9 +16,10 @@ class ThemeModeController extends StateNotifier<ThemeMode> {
 
   static ThemeMode _loadInitialMode(PreferencesService preferences) {
     return switch (preferences.themeMode) {
-      'light' => ThemeMode.light,
+      // Light by default (16 Dec); dark only once chosen in More.
+      'dark' => ThemeMode.dark,
       'system' => ThemeMode.system,
-      _ => ThemeMode.dark,
+      _ => ThemeMode.light,
     };
   }
 

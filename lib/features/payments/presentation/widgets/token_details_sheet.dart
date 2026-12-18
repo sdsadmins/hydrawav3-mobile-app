@@ -287,7 +287,7 @@ class _PlanBody extends ConsumerWidget {
 
     if (total == null || left == null) {
       final base = enterprise
-          ? 'Device-hours are shared across your team'
+          ? 'Unit-hours are shared across your team'
           : 'Session time is drawn from your credits';
       return '$base$unitsSuffix';
     }
@@ -300,7 +300,7 @@ class _PlanBody extends ConsumerWidget {
           : h.toStringAsFixed(1);
     }
 
-    return '${hrs(total - left)} of ${hrs(total)} device-hours '
+    return '${hrs(total - left)} of ${hrs(total)} unit-hours '
         'used$unitsSuffix';
   }
 

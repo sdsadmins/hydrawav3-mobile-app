@@ -1,8 +1,11 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'chime_service.dart';
 
 final localNotificationServiceProvider = Provider<LocalNotificationService>(
   (ref) => LocalNotificationService.instance,
@@ -29,6 +32,15 @@ class LocalNotificationService {
       'stacked protocol run is waiting to switch to the next protocol.';
   static const _outOfRangeNotificationId = 481001;
 
+  // F-47 phone alerts: finished sessions and the weekly client check.
+  static const _alertsChannelId = 'session_alerts';
+  static const _alertsChannelName = 'Session alerts';
+  static const _alertsChannelDescription =
+      'A finished session while the app is in the background, and the weekly '
+      'check of clients with no session in 14 days.';
+  static const _sessionCompleteId = 481002;
+  static const _weeklyCheckId = 481003;
+
   Future<void> initialize() async {
     if (_initialized || kIsWeb) return;
     _initialized = true;
@@ -54,7 +66,61 @@ class LocalNotificationService {
         importance: Importance.high,
         playSound: true,
       ));
+      await android?.createNotificationChannel(const AndroidNotificationChannel(
+        _alertsChannelId,
+        _alertsChannelName,
+        description: _alertsChannelDescription,
+        importance: Importance.defaultImportance,
+      ));
     }
+  }
+
+  /// More > Sounds & alerts > Phone alerts.
+  Future<bool> _alertsOn() async =>
+      (await ChimeService.instance.load()).phoneAlerts;
+
+  /// "Session complete" — only while the app is in the background (in the app
+  /// the screen already shows it). Respects Phone alerts.
+  Future<void> notifySessionComplete() async {
+    if (!_initialized || kIsWeb) return;
+    final life = WidgetsBinding.instance.lifecycleState;
+    if (life == null || life == AppLifecycleState.resumed) return;
+    if (!await _alertsOn()) return;
+    await _showAlert(
+      _sessionCompleteId,
+      'Session complete',
+      'Your Hydrawav3 session has finished.',
+    );
+  }
+
+  /// Weekly client check: clients who have not had a session in 14 days.
+  Future<void> notifyWeeklyCheck(String title, String body) async {
+    if (!_initialized || kIsWeb) return;
+    if (!await _alertsOn()) return;
+    await _showAlert(_weeklyCheckId, title, body);
+  }
+
+  Future<void> _showAlert(int id, String title, String body) async {
+    try {
+      await _plugin.show(
+        id: id,
+        title: title,
+        body: body,
+        notificationDetails: NotificationDetails(
+          android: AndroidNotificationDetails(
+            _alertsChannelId,
+            _alertsChannelName,
+            channelDescription: _alertsChannelDescription,
+            styleInformation: BigTextStyleInformation(body),
+          ),
+          iOS: const DarwinNotificationDetails(
+            presentAlert: true,
+            presentBadge: false,
+            presentSound: false,
+          ),
+        ),
+      );
+    } catch (_) {}
   }
 
   bool _asked = false;
@@ -110,6 +176,7 @@ class LocalNotificationService {
 
   Future<void> _showOutOfRange(String body) async {
     if (!_initialized || kIsWeb) return;
+    if (!await _alertsOn()) return;
     // Plain AndroidNotificationDetails collapses the body to ~2 lines with no
     // way to see the rest — BigTextStyleInformation is what makes the system
     // notification expandable (swipe/tap open) to show the full text, then

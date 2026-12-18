@@ -487,7 +487,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   List<_ChipAction> get _homeChips => [
         _ChipAction(Icons.play_arrow_rounded, 'Start a session', () {
           _me('Start a session');
-          _ai('Open the Devices tab, pick your units and a protocol, then hit '
+          _ai('Open the Session tab, pick your units and a protocol, then hit '
               'Start Session.');
         }, hot: true),
         _ChipAction(Icons.bolt_rounded, 'Prep a user', _onPerformance),

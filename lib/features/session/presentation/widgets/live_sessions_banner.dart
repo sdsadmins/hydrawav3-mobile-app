@@ -317,7 +317,7 @@ class _LiveSessionRow extends StatelessWidget {
     final paused = session.status == SessionStatus.paused;
     final devices = session.deviceIds.length;
     final subline = [
-      '$devices ${devices == 1 ? 'device' : 'devices'}',
+      '$devices ${devices == 1 ? 'unit' : 'units'}',
       _formatElapsed(DateTime.now().difference(session.createdAt)),
       if (paused) 'Paused',
     ].join(' · ');

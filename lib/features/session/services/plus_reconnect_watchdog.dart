@@ -65,14 +65,14 @@ class _PlusReconnectWatchdogState
         navContext,
         icon: Icons.bluetooth_disabled_rounded,
         title: count == 1
-            ? 'Please bring your device back in range'
-            : 'Please bring your devices back in range',
+            ? 'Please bring your unit back in range'
+            : 'Please bring your units back in range',
         message: count == 1
-            ? 'That device lost its Bluetooth connection. Its session is '
+            ? 'That unit lost its Bluetooth connection. Its session is '
                 'paused and will resume automatically once it reconnects. '
                 'Move it closer to your phone. You can stop the session at '
                 'any time.'
-            : '$count devices lost their Bluetooth connection. Their '
+            : '$count units lost their Bluetooth connection. Their '
                 'sessions are paused and will resume automatically once they '
                 'reconnect. You can stop the session at any time.',
         actionLabel: 'OK',

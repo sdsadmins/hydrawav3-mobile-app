@@ -11,7 +11,7 @@ class DeviceDetailScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return Scaffold(
       backgroundColor: ThemeConstants.background,
-      appBar: AppBar(title: Text('Device Details')),
+      appBar: AppBar(title: Text('Unit details')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -33,7 +33,7 @@ class DeviceDetailScreen extends ConsumerWidget {
                       color: ThemeConstants.accent, size: 28),
                 ),
                 const SizedBox(height: 16),
-                Text('Hydrawav3 Device',
+                Text('Hydrawav3 unit',
                     style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w600,
@@ -47,7 +47,7 @@ class DeviceDetailScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 16),
           _InfoSection(items: [
-            _InfoRow('Device ID', deviceId),
+            _InfoRow('Unit ID', deviceId),
             _InfoRow('Firmware', 'v1.0.0'),
             _InfoRow('Warranty', 'Active'),
             _InfoRow('Status', 'Connected'),
@@ -58,7 +58,7 @@ class DeviceDetailScreen extends ConsumerWidget {
               child: OutlinedButton.icon(
                   onPressed: () {},
                   icon: Icon(Icons.edit_rounded, size: 18),
-                  label: Text('Rename Device'))),
+                  label: Text('Rename unit'))),
           const SizedBox(height: 10),
           SizedBox(
               height: 48,
@@ -67,7 +67,7 @@ class DeviceDetailScreen extends ConsumerWidget {
                   style: ElevatedButton.styleFrom(
                       backgroundColor: ThemeConstants.error),
                   icon: Icon(Icons.delete_outline_rounded, size: 18),
-                  label: Text('Forget Device'))),
+                  label: Text('Forget unit'))),
         ],
       ),
     );

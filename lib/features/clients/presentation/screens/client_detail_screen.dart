@@ -217,15 +217,8 @@ class _StatTiles extends StatelessWidget {
               tone: _Tone.good,
             ),
           ),
-          const SizedBox(width: HwSpace.s3),
-          Expanded(
-            child: _Tile(
-              value:
-                  '${sessions.where((s) => s.discomfortAreas.isNotEmpty).length}',
-              label: 'Assessed',
-              tone: _Tone.copper,
-            ),
-          ),
+          // "Assessed" tile removed (QA 16 Dec): with mobility reports gone
+          // it had nothing to count.
         ],
       ),
     );

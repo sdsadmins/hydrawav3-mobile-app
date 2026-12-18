@@ -58,6 +58,12 @@ class CoachBodyView extends StatefulWidget {
 
   final CoachBodyController? controller;
 
+  /// What the view is showing (e.g. body part + option). Each key keeps its
+  /// own camera: a zoom on one option or body part doesn't carry over to the
+  /// next, and coming back to an option shows it as you left it (a key seen
+  /// for the first time starts from the full body). Null = never switch.
+  final Object? viewKey;
+
   const CoachBodyView({
     super.key,
     required this.markers,
@@ -69,6 +75,7 @@ class CoachBodyView extends StatefulWidget {
     this.showViewSwitch = true,
     this.lightStage = false,
     this.controller,
+    this.viewKey,
   });
 
   @override
@@ -110,6 +117,9 @@ class _CoachBodyViewState extends State<CoachBodyView> {
     if (old.controller != widget.controller) {
       old.controller?._s = null;
       widget.controller?._s = this;
+    }
+    if (_ready && old.viewKey != widget.viewKey) {
+      _switchCamera(old.viewKey, widget.viewKey);
     }
     if (_ready && jsonEncode(old.markers) != jsonEncode(widget.markers)) {
       _loadMarkers();
@@ -189,6 +199,25 @@ class _CoachBodyViewState extends State<CoachBodyView> {
     await _highlightMuscles();
     await _loadMarkers();
     if (_view != 'front') await _eval("window.setView('$_view')");
+  }
+
+  /// Camera per [CoachBodyView.viewKey], as the viewer's own JSON.
+  final Map<Object?, String> _cameras = {};
+
+  Future<void> _switchCamera(Object? from, Object? to) async {
+    try {
+      final cam = await _controller?.evaluateJavascript(
+          source: 'window.hwGetCam ? window.hwGetCam() : null');
+      if (cam is String && cam.isNotEmpty) _cameras[from] = cam;
+    } catch (_) {}
+    final saved = _cameras[to];
+    if (saved != null) {
+      await _eval('window.hwSetCam && window.hwSetCam(${jsonEncode(saved)})');
+    } else {
+      await _eval(_view == 'front'
+          ? 'window.resetView && window.resetView()'
+          : "window.resetView();window.setView('$_view')");
+    }
   }
 
   Future<void> _loadMarkers() =>

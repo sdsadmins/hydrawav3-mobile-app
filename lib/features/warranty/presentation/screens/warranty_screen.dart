@@ -37,7 +37,7 @@ class WarrantyScreen extends ConsumerWidget {
                 title: 'Warranty',
                 subtitle: async.hasValue
                     ? (list.isEmpty
-                        ? 'No registered devices'
+                        ? 'No registered units'
                         : '$activeCount of ${list.length} covered')
                     : null,
                 onBack: () => _back(context),
@@ -77,7 +77,7 @@ class WarrantyScreen extends ConsumerWidget {
                 data: (items) => items.isEmpty
                     ? HwCard(
                         child: Text(
-                          'No devices registered to this organization yet.',
+                          'No units registered to this organization yet.',
                           style: TextStyle(
                               fontSize: HwType.sm,
                               height: 1.45,

@@ -204,7 +204,7 @@ class _ClientSessionScreenState extends ConsumerState<ClientSessionScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('1. Your Device',
+                Text('1. Your unit',
                     style: TextStyle(
                         color: ThemeConstants.textPrimary,
                         fontWeight: FontWeight.w800)),
@@ -440,7 +440,7 @@ class _ClientSessionScreenState extends ConsumerState<ClientSessionScreen> {
           if (!canStart) ...[
             const SizedBox(height: 8),
             Text(
-              'Connect your device, pick a body part and a protocol to begin.',
+              'Connect your unit, pick a body part and a protocol to begin.',
               textAlign: TextAlign.center,
               style: TextStyle(
                   color: ThemeConstants.textTertiary, fontSize: 11),
@@ -668,7 +668,7 @@ class _DevicePickerSheetState extends State<_DevicePickerSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Select your device',
+            Text('Select your unit',
                 style: TextStyle(
                     color: ThemeConstants.textPrimary,
                     fontSize: 16,
@@ -684,7 +684,7 @@ class _DevicePickerSheetState extends State<_DevicePickerSheet> {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    'Hydrawav3 devices only',
+                    'Hydrawav3 units only',
                     style: TextStyle(
                       color: _hydrawav3Only
                           ? ThemeConstants.textPrimary
@@ -744,7 +744,7 @@ class _DevicePickerSheetState extends State<_DevicePickerSheet> {
                               child:
                                   CircularProgressIndicator(strokeWidth: 2)),
                           const SizedBox(height: 12),
-                          Text('Scanning for devices…',
+                          Text('Scanning for units…',
                               style: TextStyle(
                                   color: ThemeConstants.textSecondary)),
                         ],

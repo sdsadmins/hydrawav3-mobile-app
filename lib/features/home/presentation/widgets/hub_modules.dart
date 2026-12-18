@@ -7,9 +7,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/utils/extensions.dart' show clockMss;
 import '../../../../core/router/route_names.dart';
+import '../../../../core/services/chime_service.dart';
 import '../../../../core/storage/local_db.dart';
 import '../../../../core/theme/hw_tokens.dart';
 import '../../../../core/theme/widgets/hw_icon.dart';
@@ -2854,6 +2856,7 @@ class HubGamePrep extends ConsumerWidget {
     final had = data.prepped.length;
     final left = data.left.length;
     final next = data.left.firstOrNull;
+    if (left == 0 && had > 0) _chimeGameDayDone();
     final eyebrow = [
       if (team != null) team,
       'Game day',
@@ -4174,7 +4177,9 @@ class HubUsage extends ConsumerWidget {
     final plan = ref.watch(currentPlanProvider).valueOrNull;
     final grant = ref.watch(planTokenGrantProvider).valueOrNull;
     final remaining = ref.watch(tokenBalanceProvider) ?? plan?.remainingTokens;
-    final creditsUsed = grant == null || remaining == null
+    // A balance above the plan's grant (top-ups, carry-over) means "grant −
+    // balance" says nothing about use — show a dash, not a wrong 0.
+    final creditsUsed = grant == null || remaining == null || remaining > grant
         ? null
         : (grant - remaining).clamp(0.0, grant).toDouble();
     final pending = ref
@@ -5801,4 +5806,17 @@ class _GameDayLine extends StatelessWidget {
       ),
     );
   }
+}
+
+/// F-47: "done" chime once a day when everyone on the game day list has had a
+/// session.
+Future<void> _chimeGameDayDone() async {
+  final now = DateTime.now();
+  final key = 'hw_chime_gameday_${now.year}-${now.month}-${now.day}';
+  try {
+    final sp = await SharedPreferences.getInstance();
+    if (sp.getBool(key) == true) return;
+    await sp.setBool(key, true);
+    await ChimeService.instance.play(Chime.done, key: 'gameday');
+  } catch (_) {}
 }

@@ -124,7 +124,7 @@ class _Detail extends ConsumerWidget {
                     const Divider(height: 1),
                     _DetailRow('Duration', _formatDuration(first?.duration)),
                     const Divider(height: 1),
-                    _DetailRow('Device', historyUnitName(first, unitNames)),
+                    _DetailRow('Unit', historyUnitName(first, unitNames)),
                     const Divider(height: 1),
                     _DetailRow('Music', 'Off'),
                   ],
@@ -449,7 +449,7 @@ class _SessionCoachDetailsState extends State<_SessionCoachDetails> {
                 const SizedBox(height: 8),
                 _DetailRow('Protocol', set.protocolName),
                 _DetailRow(
-                    'Device',
+                    'Unit',
                     widget.unitNames[set.macAddress.trim().toUpperCase()] ??
                         'Hydrawav3 unit'),
                 if (set.startDelay != null)

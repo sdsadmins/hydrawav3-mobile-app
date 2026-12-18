@@ -112,8 +112,8 @@ void main() {
         'Lease: Pending',
         'LS-4821',
         '48:CA:43:B0:02:B1',
-        'Load Lease ID to Device',
-        'Change device / re-enter details',
+        'Load rental ID to unit',
+        'Change unit / re-enter details',
       ]) {
         expect(find.text(t), findsOneWidget, reason: t);
       }

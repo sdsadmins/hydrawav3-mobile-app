@@ -9,6 +9,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../clients/presentation/providers/lease_guard.dart';
 import '../../../core/constants/api_endpoints.dart';
+import '../../../core/services/chime_service.dart';
 import '../../../core/services/local_notification_service.dart';
 import '../../../core/network/dio_client.dart';
 import '../../../core/network/mqtt_publish_client.dart';
@@ -86,7 +87,7 @@ class DeviceTelemetry {
       : isOvercurrentSustained
           ? 'Overcurrent Sustained'
           : isFaultState
-              ? 'Device Fault'
+              ? 'Unit fault'
               : null;
 
   /// Structural / already-surfaced keys excluded from the generic sensor row.
@@ -878,9 +879,45 @@ class SessionEngine extends StateNotifier<SessionEngineState> {
             s.status == SessionStatus.completed) {
           _endBackendSessionOnce();
         }
+        _chimeOnStatusChange(s.status);
       },
       fireImmediately: false,
     );
+  }
+
+  // ---- F-47 chimes ----------------------------------------------------------
+  SessionStatus _chimeLastStatus = SessionStatus.idle;
+
+  /// Set by [start] so only a real Start chimes "ready" — not a session that is
+  /// restored after the app comes back.
+  bool _chimeStartRequested = false;
+
+  /// Set when a unit itself reported the end of its program (rs=stop on a
+  /// normal protocol), which this engine records as stopped.
+  bool _chimeFinishedOnItsOwn = false;
+
+  /// Set by an in-app Stop / Stop All so that ending never chimes "done".
+  bool _chimeStoppedByUser = false;
+
+  void _chimeOnStatusChange(SessionStatus now) {
+    final before = _chimeLastStatus;
+    _chimeLastStatus = now;
+    if (before == now) return;
+    if (now == SessionStatus.running &&
+        before == SessionStatus.idle &&
+        _chimeStartRequested) {
+      _chimeStartRequested = false;
+      unawaited(ChimeService.instance.play(Chime.ready, key: 'start'));
+      return;
+    }
+    final finished = !_chimeStoppedByUser &&
+        (now == SessionStatus.completed ||
+            (now == SessionStatus.stopped && _chimeFinishedOnItsOwn));
+    if (finished &&
+        (before == SessionStatus.running || before == SessionStatus.paused)) {
+      unawaited(ChimeService.instance.play(Chime.done, key: 'session'));
+      unawaited(LocalNotificationService.instance.notifySessionComplete());
+    }
   }
 
   /// True once the backend session for this run has been told to stop.
@@ -1363,6 +1400,7 @@ class SessionEngine extends StateNotifier<SessionEngineState> {
             current == SessionStatus.paused) {
           appLogger.i('Session: device $deviceId reported rs=stop → '
               'treating as natural completion');
+          _chimeFinishedOnItsOwn = true;
           _forceDeviceStopped(deviceId);
         }
         break;
@@ -1929,7 +1967,7 @@ class SessionEngine extends StateNotifier<SessionEngineState> {
     if (protocolByDevice == null) {
       state = state.copyWith(
         status: SessionStatus.stopped,
-        error: 'No protocol selected per device (protocolByDevice missing).',
+        error: 'No protocol selected for each unit.',
       );
       return;
     }
@@ -1940,7 +1978,7 @@ class SessionEngine extends StateNotifier<SessionEngineState> {
       if (proto == null) {
         state = state.copyWith(
           status: SessionStatus.stopped,
-          error: 'No protocol selected for device: $id',
+          error: 'No protocol selected for unit: $id',
         );
         return;
       }
@@ -2075,6 +2113,9 @@ class SessionEngine extends StateNotifier<SessionEngineState> {
   }
 
   Future<void> start() async {
+    _chimeStartRequested = true;
+    _chimeStoppedByUser = false;
+    _chimeFinishedOnItsOwn = false;
     if (_startInProgress) {
       appLogger.w('⚠️ Ignoring start() — start sequence already in progress');
       return;
@@ -2178,7 +2219,7 @@ class SessionEngine extends StateNotifier<SessionEngineState> {
       if (targetDeviceIds.isEmpty) {
         if (!_isActive) return;
         state = state.copyWith(
-          error: 'No BLE device selected/connected',
+          error: 'No unit selected or connected',
         );
         appLogger.w('Session: Start aborted — no target BLE devices');
         return;
@@ -2194,7 +2235,7 @@ class SessionEngine extends StateNotifier<SessionEngineState> {
         if (!_isActive) return;
 
         state = state.copyWith(
-          error: 'No BLE devices connected...',
+          error: 'No units connected.',
         );
         return;
       }
@@ -3452,6 +3493,7 @@ class SessionEngine extends StateNotifier<SessionEngineState> {
   }
 
   Future<void> stop() async {
+    _chimeStoppedByUser = true;
     // Send stop command to devices via transport-specific method
     appLogger.i('🛑 STOP: Sending stop command to device');
     if (state.transport == SessionTransport.wifi) {
@@ -4127,6 +4169,7 @@ class SessionEngine extends StateNotifier<SessionEngineState> {
         unawaited(_ref
             .read(localNotificationServiceProvider)
             .notifyDeviceOutOfRangeBeforeNextProtocol());
+        unawaited(ChimeService.instance.play(Chime.attend, key: 'link'));
       } else if (!isAwaiting && wasAwaiting) {
         unawaited(_mirrorDeviceLifecycleToBackend(id, 'resume'));
       }

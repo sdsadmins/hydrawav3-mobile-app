@@ -1324,7 +1324,7 @@ Future<List<DeviceInfo>?> _pickWifiDevices(
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-            content: Text('No WiFi devices found for your organization')),
+            content: Text('No Wi-Fi units found for your organization')),
       );
     }
     return null;
@@ -1352,7 +1352,7 @@ Future<List<DeviceInfo>?> _pickWifiDevices(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Select WiFi devices',
+                      'Select Wi-Fi units',
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w700,
@@ -1422,8 +1422,8 @@ Future<List<DeviceInfo>?> _pickWifiDevices(
                               },
                         child: Text(
                           selectedMacs.length <= 1
-                              ? 'Send to selected device'
-                              : 'Send to ${selectedMacs.length} devices',
+                              ? 'Send to selected unit'
+                              : 'Send to ${selectedMacs.length} units',
                         ),
                       ),
                     ),
@@ -1626,7 +1626,7 @@ Future<List<String>?> _pickConnectedDevices(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Select connected devices',
+                      'Select connected units',
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w700,
@@ -1635,7 +1635,7 @@ Future<List<String>?> _pickConnectedDevices(
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Choose one or more devices for this session.',
+                      'Choose one or more units for this session.',
                       style: TextStyle(
                         fontSize: 13,
                         color: ThemeConstants.textSecondary,
@@ -1682,7 +1682,7 @@ Future<List<String>?> _pickConnectedDevices(
                             const SizedBox(height: 8),
                             if (selectedIds.isNotEmpty) ...[
                               Text(
-                                'Payload preview (first selected device):',
+                                'Payload preview (first selected unit):',
                                 style: TextStyle(
                                   fontSize: 12,
                                   color: ThemeConstants.textSecondary,
@@ -1741,8 +1741,8 @@ Future<List<String>?> _pickConnectedDevices(
                             : () => Navigator.of(ctx).pop(selectedIds.toList()),
                         child: Text(
                           selectedIds.length <= 1
-                              ? 'Start with selected device'
-                              : 'Start with ${selectedIds.length} devices',
+                              ? 'Start with selected unit'
+                              : 'Start with ${selectedIds.length} units',
                         ),
                       ),
                     ),
@@ -2239,7 +2239,7 @@ class _AdvancedSettingsPanel extends ConsumerWidget {
               if (isMulti && settings.startDelay > 0) ...[
                 const SizedBox(height: 8),
                 Text(
-                  'Delay which device?',
+                  'Delay which unit?',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w800,

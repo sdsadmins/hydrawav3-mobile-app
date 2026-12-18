@@ -121,7 +121,7 @@ class DeviceRemoteSource {
       final responseData = e.response?.data;
       devPrint(
           'REGISTER DEVICE FAILED: status=$status payload=$payload response=$responseData error=${e.message}');
-      final message = _extractErrorMessage(e, 'Failed to register device');
+      final message = _extractErrorMessage(e, 'Could not register the unit');
       throw ServerException(
         message,
         statusCode: status,

@@ -564,7 +564,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
         backgroundColor: p.card,
         title: const Text('No session found'),
         content: const Text(
-          "This device isn't linked to any running session, but it's still "
+          "This unit isn't linked to any running session, but it's still "
           'reporting itself as in use — likely a stuck state left over from '
           'an earlier run. Mark it available again?',
         ),
@@ -624,7 +624,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Enable the Hydrawav3 filter before auto-connecting devices.',
+            'Enable the Hydrawav3 filter before auto-connecting units.',
           ),
         ),
       );
@@ -658,7 +658,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
     if (filtered.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('No Hydrawav3 devices available to auto-connect.'),
+          content: Text('No Hydrawav3 units available to auto-connect.'),
         ),
       );
       return;
@@ -1092,8 +1092,8 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: const Text(
-            'Those devices are already running. Connect or select a free '
-            'device to start a new session.',
+            'Those units are already running. Connect or select a free '
+            'unit to start a new session.',
           ),
           backgroundColor: ThemeConstants.error,
         ),
@@ -1117,8 +1117,8 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Your plan allows $deviceLimit device(s) at a time '
-              '($runningCount already running). Stop a device or '
+              'Your plan allows $deviceLimit unit(s) at a time '
+              '($runningCount already running). Stop a unit or '
               'upgrade your plan to run more.',
             ),
             backgroundColor: ThemeConstants.error,
@@ -1257,11 +1257,11 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
     String? reason;
     if (!enabled && !_starting) {
       if (runIds.isEmpty) {
-        reason = 'Connect or select a device to start.';
+        reason = 'Connect or select a unit to start.';
       } else if (!runIds.every((id) =>
           _protocolIdByDeviceId.containsKey(id) &&
           _settingsByDeviceId.containsKey(id))) {
-        reason = 'Select a protocol for each device.';
+        reason = 'Select a protocol for each unit.';
       }
     }
 
@@ -1373,11 +1373,11 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
   /// Start button printed under itself.
   String? _startBlockedReason(List<String> runIds, bool canStart) {
     if (_starting || canStart) return null;
-    if (runIds.isEmpty) return 'Connect or select a device to start.';
+    if (runIds.isEmpty) return 'Connect or select a unit to start.';
     if (!runIds.every((id) =>
         _protocolIdByDeviceId.containsKey(id) &&
         _settingsByDeviceId.containsKey(id))) {
-      return 'Select a protocol for each device.';
+      return 'Select a protocol for each unit.';
     }
     return null;
   }
@@ -1626,8 +1626,8 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Your plan allows $deviceLimit device(s) at a time. '
-              'Stop a running device or upgrade your plan to run more.',
+              'Your plan allows $deviceLimit unit(s) at a time. '
+              'Stop a running unit or upgrade your plan to run more.',
             ),
           ),
         );
@@ -2338,7 +2338,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
                                           transportLabel: 'BLE',
                                           name: device.name,
                                           subtitle: isIos
-                                              ? 'Connected Device'
+                                              ? 'Connected unit'
                                               : 'MAC: ${device.id}',
                                           onDisconnect: () async {
                                             await _handleDeviceDisconnect(
@@ -2782,7 +2782,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
                                   padding:
                                       const EdgeInsets.symmetric(vertical: 12),
                                   child: Text(
-                                    'Failed to load WiFi devices: ${wifiAsync.error}',
+                                    'Could not load Wi-Fi units: ${wifiAsync.error}',
                                     style: TextStyle(
                                       fontSize: 13,
                                       color: ThemeConstants.textSecondary,
@@ -2798,7 +2798,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
                                   padding:
                                       const EdgeInsets.only(top: 8, bottom: 8),
                                   child: Text(
-                                    'No registered devices.',
+                                    'No registered units.',
                                     style: TextStyle(
                                       fontSize: 13,
                                       color: ThemeConstants.textSecondary,
@@ -2812,9 +2812,9 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
                               return const SliverToBoxAdapter(
                                 child: _EmptyDashed(
                                   icon: Icons.wifi_rounded,
-                                  title: 'No devices selected',
+                                  title: 'No units selected',
                                   subtitle:
-                                      'Select a WiFi device below to configure it.',
+                                      'Select a Wi-Fi unit below to configure it.',
                                 ),
                               );
                             }
@@ -2887,7 +2887,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
                           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                           sliver: const SliverToBoxAdapter(
                             child:
-                                SectionHeader(title: 'Available WiFi Devices'),
+                                SectionHeader(title: 'Available Wi-Fi units'),
                           ),
                         ),
                         SliverPadding(
@@ -2914,7 +2914,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
                                   padding:
                                       const EdgeInsets.symmetric(vertical: 12),
                                   child: Text(
-                                    'Failed to load WiFi devices: ${wifiAsync.error}',
+                                    'Could not load Wi-Fi units: ${wifiAsync.error}',
                                     style: TextStyle(
                                       fontSize: 13,
                                       color: ThemeConstants.textSecondary,
@@ -2928,9 +2928,9 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
                               return const SliverToBoxAdapter(
                                 child: _EmptyDashed(
                                   icon: Icons.wifi_rounded,
-                                  title: 'No registered devices',
+                                  title: 'No registered units',
                                   subtitle:
-                                      'Make sure your device is turned on',
+                                      'Make sure your unit is turned on',
                                 ),
                               );
                             }
@@ -2982,8 +2982,8 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
                                                           .showSnackBar(
                                                         SnackBar(
                                                           content: Text(
-                                                            'Your plan allows $deviceLimit device(s) at a time. '
-                                                            'Stop a running device or upgrade your plan to run more.',
+                                                            'Your plan allows $deviceLimit unit(s) at a time. '
+                                                            'Stop a running unit or upgrade your plan to run more.',
                                                           ),
                                                         ),
                                                       );
@@ -3040,9 +3040,9 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
                                   if (connectedDevices.isEmpty)
                                     const _EmptyDashed(
                                       icon: Icons.bluetooth_rounded,
-                                      title: 'No devices connected',
+                                      title: 'No units connected',
                                       subtitle:
-                                          'Connect a Bluetooth device to configure protocol and session settings.',
+                                          'Connect a unit over Bluetooth to configure protocol and session settings.',
                                     ),
                                   ...connectedDevices
                                       .asMap()
@@ -3061,7 +3061,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
                                             transportLabel: 'BLE',
                                             name: device.name,
                                             subtitle: isIos
-                                                ? 'Connected Device'
+                                                ? 'Connected unit'
                                                 : 'MAC: ${device.id}',
                                             onDisconnect: () async {
                                               await _handleDeviceDisconnect(
@@ -3103,7 +3103,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
                                     const SizedBox(height: 16),
                                   ],
                                   const SectionHeader(
-                                      title: 'Available Bluetooth Devices'),
+                                      title: 'Available Bluetooth units'),
                                   scanResults.when(
                                     data: (list) {
                                       if (list.isEmpty)
@@ -3147,9 +3147,9 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
                                       if (deduped.isEmpty) {
                                         return const _EmptyDashed(
                                           icon: Icons.bluetooth_rounded,
-                                          title: 'No devices found',
+                                          title: 'No units found',
                                           subtitle:
-                                              'Make sure your device is turned on',
+                                              'Make sure your unit is turned on',
                                         );
                                       }
 
@@ -3211,8 +3211,8 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
                                                         .showSnackBar(
                                                       SnackBar(
                                                         content: Text(
-                                                          'Your plan allows $deviceLimit device(s) at a time. '
-                                                          'Stop a device or upgrade your plan to run more.',
+                                                          'Your plan allows $deviceLimit unit(s) at a time. '
+                                                          'Stop a unit or upgrade your plan to run more.',
                                                         ),
                                                       ),
                                                     );
@@ -3228,8 +3228,8 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
                                                       SnackBar(
                                                         content: Text(
                                                           expectedUuid == null
-                                                              ? 'Cannot connect: this device does not match the required Hydrawav profile.'
-                                                              : 'Cannot connect: this device does not advertise the required Hydrawav service.',
+                                                              ? 'Cannot connect: this unit does not match the required Hydrawav profile.'
+                                                              : 'Cannot connect: this unit does not advertise the required Hydrawav service.',
                                                         ),
                                                       ),
                                                     );
@@ -3348,7 +3348,7 @@ class _DeviceListScreenState extends ConsumerState<DeviceListScreen> {
                             child: Padding(
                               padding: const EdgeInsets.symmetric(vertical: 12),
                               child: Text(
-                                'Failed to load paired devices',
+                                'Could not load paired units',
                                 style: TextStyle(
                                   fontSize: 13,
                                   color: ThemeConstants.textSecondary,

@@ -50,7 +50,7 @@ class _ProtocolPlusListScreenState
     final deviceId =
         widget.deviceIds.isNotEmpty ? widget.deviceIds.first : null;
     if (deviceId == null) {
-      _snack('No device selected for Protocol Plus.');
+      _snack('No unit selected for Protocol Plus.');
       return;
     }
 

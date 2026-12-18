@@ -578,6 +578,7 @@ class _SessionUnitPadPlanState extends ConsumerState<SessionUnitPadPlan> {
                         muscleHighlights: o.shown.muscleHighlights,
                         lightStage: true,
                         showViewSwitch: false,
+                        viewKey: '${area.id}|$goal|${o.index}',
                       ),
                     ),
                   ),

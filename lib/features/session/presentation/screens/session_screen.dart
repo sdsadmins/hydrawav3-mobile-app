@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../../../core/theme/hw_tokens.dart';
+import '../../../../core/services/chime_service.dart';
 import '../../../../core/services/local_notification_service.dart';
 import '../../../../core/storage/preferences.dart';
 import '../../../../core/theme/widgets/hw_info_dialog.dart';
@@ -1961,6 +1962,8 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
     unawaited(ref
         .read(localNotificationServiceProvider)
         .notifyDeviceOutOfRange(deviceLabel: _deviceLabel(deviceId)));
+    // F-47 "needs you" chime.
+    unawaited(ChimeService.instance.play(Chime.attend, key: 'link'));
 
     _outOfRangeDialogDeviceId = deviceId;
     try {
@@ -1971,7 +1974,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
         title: 'Your Hydrawav3 unit is not in range',
         message:
             '${_deviceLabel(deviceId)} lost its Bluetooth connection. Please '
-            'move closer to the device or bring it nearer to your phone and '
+            'move closer to the unit or bring it nearer to your phone and '
             'it will reconnect automatically. Your session keeps running.',
         actionLabel: 'OK',
         onDialogContext: (ctx) => _outOfRangeDialogContext = ctx,
@@ -2312,7 +2315,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'Live: $liveCount device${liveCount == 1 ? '' : 's'}',
+                  'Live: $liveCount unit${liveCount == 1 ? '' : 's'}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -2986,7 +2989,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  (t.faultLabel ?? 'Device Fault').toUpperCase(),
+                  (t.faultLabel ?? 'Unit fault').toUpperCase(),
                   style: const TextStyle(
                     color: Colors.red,
                     fontWeight: FontWeight.w800,
@@ -3023,7 +3026,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
   /// web warning copy for pad-disconnect / NTC-overheat.
   Widget _buildWarningBanner(DeviceTelemetry t) {
     final isPadDisconnect = t.isPadDisconnect;
-    final label = isPadDisconnect ? 'Pad Not Connected' : 'Device Overheated';
+    final label = isPadDisconnect ? 'Pad Not Connected' : 'Unit overheated';
     final icon =
         isPadDisconnect ? Icons.power_off_rounded : Icons.warning_amber_rounded;
     return Container(
@@ -4739,7 +4742,7 @@ class _SessionScreenState extends ConsumerState<SessionScreen>
           const SizedBox(width: 12),
           Expanded(
             child: Text(
-              'All $deviceCount device${deviceCount == 1 ? '' : 's'}'
+              'All $deviceCount unit${deviceCount == 1 ? '' : 's'}'
                       '$statusNote'
                   .toUpperCase(),
               maxLines: 1,

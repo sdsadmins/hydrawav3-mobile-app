@@ -108,7 +108,7 @@ class BleRepository {
       await _db.upsertPairedDevice(PairedDevicesCompanion(
         id: Value(device.remoteId.str),
         macAddress: Value(device.remoteId.str),
-        name: Value(name.isNotEmpty ? name : 'Unknown Device'),
+        name: Value(name.isNotEmpty ? name : 'Unknown unit'),
         autoReconnect: const Value(true),
         lastConnected: Value(DateTime.now()),
       ));

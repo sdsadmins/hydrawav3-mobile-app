@@ -218,7 +218,7 @@ class ClientSessionController extends StateNotifier<ClientSessionState> {
       final ok = await _ble.connectDevice(device, cachePairedDevice: false);
       if (!ok) {
         state = state.copyWith(
-            connecting: false, error: 'Could not connect to the device.');
+            connecting: false, error: 'Could not connect to the unit.');
         return false;
       }
 
@@ -226,7 +226,7 @@ class ClientSessionController extends StateNotifier<ClientSessionState> {
       if (mac == null) {
         state = state.copyWith(
           connecting: false,
-          error: "Connected, but couldn't read the device. Please reconnect.",
+          error: "Connected, but couldn't read the unit. Please reconnect.",
         );
         return false;
       }
@@ -236,8 +236,8 @@ class ClientSessionController extends StateNotifier<ClientSessionState> {
           !_macsEquivalent(mac, expectedMac.trim())) {
         state = state.copyWith(
           connecting: false,
-          error: 'This is not your registered device (${mac.toUpperCase()}). '
-              'Please connect to your own device '
+          error: 'This is not your registered unit (${mac.toUpperCase()}). '
+              'Please connect to your own unit '
               '(${expectedMac.toUpperCase()}).',
         );
         return false;
@@ -261,7 +261,7 @@ class ClientSessionController extends StateNotifier<ClientSessionState> {
   Future<void> start(Protocol protocol) async {
     final id = state.deviceId;
     if (id == null || !state.deviceReady) {
-      state = state.copyWith(error: 'Connect your device first.');
+      state = state.copyWith(error: 'Connect your unit first.');
       return;
     }
     state = state.copyWith(starting: true, error: null);
@@ -285,7 +285,7 @@ class ClientSessionController extends StateNotifier<ClientSessionState> {
       if (!wrote) {
         state = state.copyWith(
             starting: false,
-            error: 'Failed to send the protocol to the device.');
+            error: 'Could not send the protocol to the unit.');
         return;
       }
 

@@ -50,7 +50,7 @@ class _EditClientSheetState extends ConsumerState<_EditClientSheet> {
         : '',
   );
   late final _age = TextEditingController(
-    text: widget.client.age == null ? '' : '${widget.client.age}',
+    text: (widget.client.age ?? 0) > 0 ? '${widget.client.age}' : '',
   );
 
   bool _saving = false;
@@ -134,7 +134,7 @@ class _EditClientSheetState extends ConsumerState<_EditClientSheet> {
     final who = _isPlayer ? 'player' : 'client';
     if (widget.client.leaseActive) {
       setState(() => _error =
-          'This $who has an active device lease. End the lease before deleting.');
+          'This $who has an active unit rental. End the rental before deleting.');
       return;
     }
     final name = widget.client.displayName;

@@ -6,6 +6,14 @@ import 'package:go_router/go_router.dart';
 import '../theme/hw_tokens.dart';
 import '../theme/widgets/hw_icon.dart';
 import '../network/connectivity_service.dart';
+import '../services/chime_service.dart';
+import '../../features/home/presentation/widgets/hub_modules.dart'
+    show hubPadCatalogProvider;
+import '../../features/performance_protocols/presentation/providers/performance_catalog_providers.dart'
+    show disciplinesProvider;
+import '../services/weekly_client_check.dart';
+import '../../features/ble/domain/ble_device_model.dart';
+import '../../features/ble/presentation/providers/ble_connection_provider.dart';
 import '../../features/clients/presentation/providers/client_providers.dart';
 import '../../features/protocols/presentation/providers/protocol_provider.dart';
 import '../../features/history/data/history_repository.dart';
@@ -476,7 +484,32 @@ class _AppShell extends ConsumerWidget {
       ref.invalidate(protocolListProvider);
       ref.invalidate(profileProvider);
       ref.invalidate(allSessionsProvider);
+      // Kept-alive lists that failed while offline (Hub Pad Placements).
+      if (ref.read(disciplinesProvider).hasError) {
+        ref.invalidate(disciplinesProvider);
+      }
+      if (ref.read(hubPadCatalogProvider).hasError) {
+        ref.invalidate(hubPadCatalogProvider);
+      }
       ref.read(authStateProvider.notifier).refreshProfile();
+    });
+
+    // F-47: "ready" chime when a unit connects. One chime per moment, so
+    // five units connecting together is one chime (ChimeService gap).
+    ref.listen<AsyncValue<Map<String, BleConnectionStatus>>>(
+        bleConnectionStatesProvider, (was, now) {
+      final before = was?.valueOrNull;
+      final after = now.valueOrNull;
+      if (before == null || after == null) return;
+      final came = after.entries.any((e) =>
+          e.value == BleConnectionStatus.connected &&
+          before[e.key] != BleConnectionStatus.connected);
+      if (came) ChimeService.instance.play(Chime.ready, key: 'connect');
+    });
+
+    // F-47: weekly client check (once per app start, once per week).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (context.mounted) WeeklyClientCheck.runOnce(context);
     });
 
     // Backend-driven live feed (same source as the History → Live tab) so the
