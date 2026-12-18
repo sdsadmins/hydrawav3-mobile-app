@@ -38,7 +38,11 @@ import {
   resolveMuscleToMeshes,
 } from "./muscle_resolve.js";
 
-const MODEL_PATH = "z-anatomy-muscles.glb"; // relative to the localhost root
+// Pad viewers keep their OWN copy of the body model (the one these viewers were built
+// and calibrated on). The Session Coach viewer uses the newer z-anatomy-muscles.glb,
+// whose parts are in a different order; sharing it made pad placement show the
+// wrong muscles (2026-12-18). Do not point this back at the coach model.
+const MODEL_PATH = "z-anatomy-muscles-pads.glb"; // relative to the localhost root
 
 // Landmark coordinates below are expressed in the NORMALIZED model space the
 // web viewer establishes in fitBodyObject(). Changing these breaks alignment.

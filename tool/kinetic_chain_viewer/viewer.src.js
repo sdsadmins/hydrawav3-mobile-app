@@ -33,7 +33,11 @@ const COLORS = {
   chainGlow: "#FFFFFF",
 };
 
-const MODEL_PATH = "z-anatomy-muscles.glb"; // relative to the localhost root
+// Pad viewers keep their OWN copy of the body model (the one these viewers were built
+// and calibrated on). The Session Coach viewer uses the newer z-anatomy-muscles.glb,
+// whose parts are in a different order; sharing it made pad placement show the
+// wrong muscles (2026-12-18). Do not point this back at the coach model.
+const MODEL_PATH = "z-anatomy-muscles-pads.glb"; // relative to the localhost root
 
 // Vertebral label positions on the model (ported verbatim from the web
 // ZAnatomyViewer VERTEBRA_POSITIONS). Spinal "segments" like "L4-L5" don't map
